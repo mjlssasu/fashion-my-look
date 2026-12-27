@@ -3072,3 +3072,99 @@ $('buy').onclick=()=>run($('buy'),async()=>{
   }
  }
 })();
+
+resultShare = function(job,scope=room){
+ const details=el('details','result-share');
+ details.append(el('summary','','Share photo'));
+
+ const panel=el('div','result-share-panel');
+ const url=resultLink(job.resultUrl,scope);
+ const filename='my-look.jpg';
+
+ const share=el('button','primary full','Share actual photo');
+ share.type='button';
+ share.disabled=true;
+ share.hidden=true;
+
+ const status=el('p','fine');
+ status.setAttribute('role','status');
+
+ const download=el('a','secondary full','Download photo');
+ download.href=url;
+ download.download=filename;
+
+ let file=null;
+ let loading=false;
+
+ if(typeof navigator.share==='function'&&typeof File==='function'){
+
+  details.addEventListener('toggle',async()=>{
+
+   if(!details.open||file||loading)return;
+
+   loading=true;
+   status.textContent='Preparing your photo…';
+
+   try{
+
+    const response=await fetch(url,{
+     credentials:'same-origin',
+     cache:'no-store'
+    });
+
+    if(!response.ok)throw new Error('Photo unavailable');
+
+    const blob=await response.blob();
+
+    if(!blob.size||!blob.type.startsWith('image/')){
+     throw new Error('Invalid photo');
+    }
+
+    const imageFile=new File([blob],filename,{
+     type:blob.type
+    });
+
+    if(typeof navigator.canShare==='function'&&!navigator.canShare({files:[imageFile]})){
+     status.textContent='Download the photo to share it.';
+     return;
+    }
+
+    file=imageFile;
+    share.hidden=false;
+    share.disabled=false;
+
+    status.textContent='Choose WhatsApp, Instagram, Email or another available app.';
+
+   }catch{
+    status.textContent='Please download the photo to share it.';
+   }finally{
+    loading=false;
+   }
+
+  });
+
+  share.onclick=async()=>{
+
+   if(!file)return;
+
+   try{
+    await navigator.share({
+     files:[file]
+    });
+   }catch(e){
+    if(e.name!=='AbortError'){
+     status.textContent='Download the photo and attach it manually.';
+    }
+   }
+
+  };
+
+ }else{
+  status.textContent='Download your photo and attach it in WhatsApp, Instagram or Email.';
+ }
+
+ panel.append(share,status,download);
+ details.append(panel);
+
+ return details;
+};
