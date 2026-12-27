@@ -659,6 +659,10 @@ html[data-brand="essex"] body.essex-tryon .result-basket-button[aria-pressed="tr
 @media (prefers-reduced-motion: reduce) {
   .essex-tryon *, .essex-tryon *::before, .essex-tryon *::after { transition: none !important; }
 }
+body.essex-tryon #reset-checkout,
+body.essex-tryon #reset-results {
+  display: none !important;
+}
 
 
 
