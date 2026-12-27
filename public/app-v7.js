@@ -1,12 +1,14 @@
-
 const $=id=>document.getElementById(id);
 const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n};
 const brand=document.documentElement.dataset.brand;
 const isUK=brand==='essex';
+// The new Essex HTML activates this layout. Laura Jane Paris and the old HTML keep their original flow.
 const compact=isUK&&!!$('product-title');
 let focusedProduct=null,initialVariant=null,compactReady=false;
 const variantPreferences=new Map();
 
+// A room is a random cookie namespace, not a credential. It stays in the
+// page URL for refreshes, while each new Shopify navigation gets a new room.
 const ROOM_ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HISTORY_KEY='mylook_essex_history_v1';
 let room=null, freshNavigation=false, reuseSelection=false, pendingTryRequest=null;
@@ -33,6 +35,8 @@ function initialiseRoom(){
   return;
  }
 
+ // Existing paid sessions created before the upgrade remain on their legacy
+ // cookie and can be reopened via the explicit previous-session link.
  if(supplied===null&&url.searchParams.get('legacy')==='1')return;
  if(supplied===null&&!url.searchParams.has('variant'))return;
 
@@ -109,6 +113,7 @@ async function preloadPreviousPhoto(){
   const file=await response.blob();
   if(!file.type.startsWith('image/'))return;
   await localPhoto(file);
+  // The new pass still asks for consent and explicit payment.
   $('adult').checked=false;$('consent').checked=false;
   message('photo-msg','Your saved photo is ready. Change it if you prefer.');
   updateVerify();
@@ -147,9 +152,11 @@ async function discoverPasses(){
 }
 function choosePass(passes,prior,scope=room,explicitNew=false){
  const current=prior?{room:scope,session:prior}:null;
+ // Use the currently authenticated paid pass if it has credits; otherwise another paid pass.
  if(current&&paidCredits(prior)>0)return current;
  const active=passes.find(p=>paidCredits(p.session)>0);
  if(active)return active;
+ // Without credits, an existing unconfirmed Shopify checkout must be resolved first.
  if(current&&isPendingPayment(prior))return current;
  const pendingPass=passes.find(p=>isPendingPayment(p.session));
  if(pendingPass)return pendingPass;
@@ -185,10 +192,12 @@ function showConfirmedPaid(pass){
 async function recoverPaidPass(){
  if(!compact||mode!=='live')return false;
  const passes=await discoverPasses();
+ // Fetch the current session again: Shopify may have confirmed while the page was open.
  const latest=(await api('session',undefined,room)).session;
  const paid=latest?.state==='paid'?{room,session:latest}:null;
  const active=paid&&paidCredits(paid.session)>0?paid:passes.find(p=>paidCredits(p.session)>0);
  if(active)return usePaidPass(active);
+ // Recognize a newly confirmed payment even if all 3 slots were reserved on checkout.
  if(paid&&session?.state!=='paid')return showConfirmedPaid(paid);
  return false;
 }
@@ -269,8 +278,8 @@ const samples=[
 let mode=null,products=[],selected=new Map(),basket=new Set(),photo=null,session=null,busy=false,loopRunning=false,demoPaid=false;
 const pending=new Set(['waiting','queued','submitting','checking']);
 
-// PROGRESS BAR 0–100%
-
+// Estimated progress: fal does not report a real percentage.
+// Only a successfully loaded result can display 100%.
 const lookProgress = new Map();
 let progressTicker = null, progressTransportError = false;
 const PROGRESS_KEY = 'mylook_progress_v1:';
@@ -299,6 +308,7 @@ function saveLookProgress(id, info) {
 function trackLook(job) {
   const now = Date.now();
   let info = readLookProgress(job.id);
+  // A new render of a previously completed look starts at zero again.
   if (!info || info.finished) {
     info = { started: now, last: 0 };
   }
@@ -313,7 +323,7 @@ function estimatedLookPercent(info, now = Date.now()) {
   const curve = Math.floor(100 * (1 - Math.exp(-seconds / 55)));
   const cap = info.phase === 'waiting' ? 14
     : info.phase === 'submitting' ? 30 : 97;
-
+  // Do not jump backwards during polling or an automatic retry.
   return Math.min(97, Math.max(
     Math.min(97, Math.max(0, Number(info.last) || 0)),
     Math.min(cap, curve)
@@ -438,6 +448,8 @@ function showLookComplete(visual, job) {
   imageNode.addEventListener('load', reveal, { once: true });
   imageNode.addEventListener('error', imageFailed, { once: true });
 
+  // Already cached images may complete before handlers are attached.
+  // Wait for insertion into the document before setting 100%.
   if (imageNode.complete) {
     if (imageNode.naturalWidth) {
       setTimeout(reveal, 0);
@@ -602,7 +614,7 @@ function image(p,kind='garment'){
  if(p.demoIndex!==undefined){const n=el('div','sheet');n.style.setProperty('--col',(p.demoIndex*50)+'%');n.style.setProperty('--row',kind==='garment'?'0%':'100%');n.setAttribute('role','img');n.setAttribute('aria-label',p.title+t(" — exemple"," — example"));return n}
  const n=el('img');n.src=p.image;n.alt=p.title+' '+(p.color||'');n.loading='lazy';return n;
 }
-
+// Product photos open in an accessible modal. Colour selection is a separate button.
 function openProductPhoto(p,kind='product'){
  const dialog=el('dialog','product-photo-dialog');
  if(typeof dialog.showModal!=='function'){
@@ -668,7 +680,7 @@ function drawCompactProducts(){
   if(!groups.has(p.lookKey))groups.set(p.lookKey,[]);
   groups.get(p.lookKey).push(p);
  });
-
+ // Keep the original Shopify colour first. Other colours use the original size where available.
  const ordered=[...groups.entries()].sort(([a],[b])=>Number(b===initialVariant.lookKey)-Number(a===initialVariant.lookKey));
  $('product-title').textContent=mode==='demo'?'Demo collection':initialVariant.title;
  const limit=selectionLimit(),used=usingCredit()?usedKeys():new Set();
@@ -724,6 +736,7 @@ function drawCompactProducts(){
    else if(selected.size<limit)selected.set(key,p.id);
    variantPreferences.set(key,p.id);
    drawCompactProducts();
+   // Keep keyboard focus on the corresponding choice after the grid is redrawn.
    const next=[...grid.querySelectorAll('.colour-option')][ordered.findIndex(([k])=>k===key)];
    next?.focus({preventScroll:true});
   };
@@ -805,7 +818,6 @@ function renderPhoto(){
  $('crop-options').hidden=!$('crop').checked;
  updateVerify();
 }
-
 function installLibraryStyles(){
  if(!compact||$('mylook-library-style'))return;
  const css=el('style');css.id='mylook-library-style';
@@ -926,9 +938,10 @@ function clearPhoto(){photo?.close?.();photo=null;$('photo-file').value='';$('ph
 function showCheckout(){
  rememberSession(session);
  reuseSelection=false;
- stage('checkout');const items=session?session.jobs.map(j=>j.product):getSelected();
+ stage('checkout');
+ const items=session?session.jobs.map(j=>j.product):getSelected();
  drawSummary($('checkout-looks'),items);$('checkout-quantity').textContent=items.length;
- message('checkout-message',mode==='demo'?t("Photo prête pour la démonstration. Aucun paiement réel ni contrôle IA ne sera effectué.","Photo ready for the demo. No real payment or AI check will take place."):session.check?.message||t("Votre photo a passé la vérification initiale.","Your photo passed the initial check."));
+ message('checkout-message',mode==='demo'?t("Photo prête pour la démonstration. Aucun paiement réel ni contrôle IA ne sera effectué.","Photo ready for the demo. No real payment or AI check will take place."):session?.check?.message||t("Votre photo a passé la vérification initiale.","Your photo passed the initial check."));
  if(compact&&mode==='live'){
   if(!$('view-checkout-library')){
    const link=libraryAnchor('View my try-ons','secondary full mylook-library-button');link.id='view-checkout-library';
@@ -936,28 +949,31 @@ function showCheckout(){
   }
   $('view-checkout-library').href=libraryUrl();
   const awaiting=isPendingPayment(session);
-  message('checkout-message',session?.state==='checkout_creating'
-   ?'Preparing secure checkout. Please wait.'
-   :awaiting?'Already paid? Check your payment below. Your try-ons will start automatically once Shopify confirms. Do not pay again.'
-   :'Your photo is checked. We will check your existing credits before opening Shopify checkout.');
+  const preparing=session?.state==='checkout_creating';
+  message('checkout-message',preparing
+   ?'Preparing your secure payment. Please wait.'
+   :awaiting?'Complete your payment to start your virtual try-ons. If you have already paid, check your payment below. Do not pay again.'
+   :'Your photo is ready. We will check your existing credits before opening payment.');
   const title=$('checkout-stage').querySelector('h2');
-  if(title)title.textContent=awaiting?'Check your payment':'Secure payment';
+  if(title)title.textContent=preparing?'Preparing payment':awaiting?'Payment not completed':'Secure payment';
  }
- $('pay').textContent=mode==='demo'?t("Simuler le pass (0 €)","Simulate pass (£0)"):compact?'Continue to payment ↗':t("Préparer mon paiement Shopify ↗","Prepare my Shopify checkout ↗");
+ $('pay').textContent=mode==='demo'?t("Simuler le pass (0 €)","Simulate pass (£0)"):compact?'Continue my payment':t("Préparer mon paiement Shopify ↗","Prepare my Shopify checkout ↗");
  $('payment-url').hidden=!session?.checkoutUrl;$('check-payment').hidden=!session?.checkoutUrl;$('pay').hidden=!!session?.checkoutUrl||session?.state==='checkout_creating';
  if(compact&&mode==='live'){
   $('check-payment').hidden=!isPendingPayment(session);
   $('reset-checkout').hidden=isPendingPayment(session);
-  $('check-payment').className='primary full';$('check-payment').textContent='Check my payment';
-  $('payment-url').className='secondary full';
-  $('payment-url').textContent='Continue to Shopify checkout if unpaid ↗';
+  $('payment-url').className='primary full';
+  $('payment-url').textContent='Continue my payment';
+  $('check-payment').className='secondary full';
+  $('check-payment').textContent="I've already paid — check payment";
   if($('view-checkout-library'))$('payment-url').after($('check-payment'),$('view-checkout-library'));
-  $('payment-url').before($('check-payment'));
  }
  if(session?.checkoutUrl){$('payment-url').href=session.checkoutUrl;startLoop()}else if(session?.state==='checkout_creating')startLoop();
  scrollStudio();
 }
 function checkoutWindow(){
+ // Open in the click gesture, before async verification, so popup blockers
+ // do not force a second click. Keep My Look open for automatic polling.
  try{
   const w=window.open('about:blank','_blank');
   if(w){
@@ -976,6 +992,7 @@ async function goCheckout(tab){
  session.checkoutUrl=r.checkoutUrl;session.state='checkout';
  showCheckout();
  if(tab&&!tab.closed){tab.location.replace(r.checkoutUrl);return true}
+ // If a browser blocked the tab, showCheckout supplies a direct payment link.
  return false;
 }
 function beginCreditSelection(){
@@ -990,12 +1007,15 @@ function beginCreditSelection(){
 }
 function resultLink(value,scope=room){
  const url=new URL(value,location.origin);
+ // Private result endpoints must use the current room cookie.
  if(url.origin===location.origin&&url.pathname==='/api/my-look'){
   if(scope)url.searchParams.set('room',scope);else url.searchParams.delete('room');
  }
  return url.href;
 }
-
+// Share an actual image file, never a private result URL or session token.
+// Native file sharing is available on some mobile/desktop browsers. The
+// download-and-attach links are always available as the fallback.
 function resultShare(job,scope=room){
  const details=el('details','result-share');
  details.append(el('summary','','Share photo'));
@@ -1047,14 +1067,13 @@ function toggleBasketProduct(p){
  if(busy||products.find(v=>v.id===p.id)?.availableForSale===false)return;
  if(basket.has(p.id))basket.delete(p.id);
  else{
+  // The Shopify cart accepts only one size per look; repeated previews
+  // of the same variant must not add the same item twice.
   for(const j of session?.jobs||[])if(j.product.lookKey===p.lookKey)basket.delete(j.product.id);
   basket.add(p.id);
  }
  updateBuy();
 }
-
-// GENERATION RESULTS
-
 function drawResults(){
  rememberSession(session);
  reuseSelection=false;
@@ -1125,17 +1144,14 @@ let allLibraryRoot=null;
 const librarySelections=new Map();
 let allLibraryTimer=null,allLibraryPollRunning=false,allLibraryCursor=null;
 let allLibrarySignature='',allLibraryVersion=0;
-
 function libraryStateSignature(passes){
  return JSON.stringify(passes.map(p=>[p.room,p.session?.state,p.session?.creditsRemaining,
   (p.session?.jobs||[]).map(j=>[j.id,j.state,j.attempts,j.resultUrl,j.message])]));
 }
-
 function scheduleLibraryPoll(){
  if(allLibraryTimer!==null||allLibraryPollRunning)return;
  allLibraryTimer=setTimeout(pollAllLibrary,8000);
 }
-
 async function pollAllLibrary(){
  allLibraryTimer=null;
  if(!allLibraryView()||mode!=='live'||allLibraryPollRunning)return;
@@ -1166,7 +1182,6 @@ async function pollAllLibrary(){
   if(again)scheduleLibraryPoll();
  }
 }
-
 async function showAllLibrary(quiet=false,preloaded=null){
  if(!compact||mode!=='live')return;
  const version=++allLibraryVersion;
@@ -1298,7 +1313,6 @@ async function showAllLibrary(quiet=false,preloaded=null){
   if(version===allLibraryVersion)allLibraryRoot.replaceChildren(header,el('p','error-notice',e.message||'Could not load your library. Please try again.'));
  }finally{refresh.disabled=false}
 }
-
 function updateBuy(){
  if(compact)for(const id of basket)if(products.find(p=>p.id===id)?.availableForSale===false)basket.delete(id);
  $('buy').disabled=busy||!basket.size;
@@ -1320,7 +1334,6 @@ function acceptSession(s){
  if(s.state==='paid'){drawResults();startLoop()}
  else if(['approved','checkout','checkout_creating'].includes(s.state))showCheckout();
 }
-
 async function startLoop(){
  if(loopRunning||mode!=='live')return;
  loopRunning=true;
@@ -1348,6 +1361,8 @@ async function startLoop(){
      reconnectMessage=null;
      if(scope!==room)continue;
      session=next;
+     // An old generation may finish in the background. Don't interrupt
+     // someone who is selecting another item on their same paid pass.
      if(!reuseSelection)drawResults();
      else {drawProducts();updateVerify()}
      if(!next.jobs.some(j=>pending.has(j.state)))break;
@@ -1365,7 +1380,6 @@ async function startLoop(){
   }
  }finally{loopRunning=false;progressTransportError=false}
 }
-
 async function reset(button){
  if(mode==='live'&&session&&!confirm(t("Supprimer les photos et la séance ? Cette action ne déclenche pas de remboursement automatique.","Delete photos and session? This does not automatically issue a refund.")))return;
  await run(button,async()=>{if(mode==='live'&&session){await api('delete',{});forgetSession()}session=null;reuseSelection=false;pendingTryRequest=null;demoPaid=false;basket.clear();selected.clear();clearPhoto();if(compact){adoptRoom(room,false);initialiseCompactSelection()}stage('select');drawProducts();scrollStudio()});
@@ -1392,6 +1406,8 @@ $('verify-photo').onclick=()=>{
     const replacement=photo?encodedPhoto():null;
     const signature=JSON.stringify([room,variantIds,replacement]);
     if(pendingTryRequest?.signature!==signature)pendingTryRequest={signature,id:newRoomId()};
+    // A new intentional click can repeat an outfit. A retry after a lost
+    // response reuses the action ID, so it cannot spend the same credit twice.
     if(replacement)message('photo-msg','Checking your new photo…');
     const result=await api('add-looks',{variantIds,repeat:true,requestId:pendingTryRequest.id,
       ...(replacement?{photo:replacement,adult:$('adult').checked,consent:$('consent').checked}:{})});
@@ -1452,24 +1468,13 @@ $('check-payment').onclick=()=>run($('check-payment'),async()=>{
  if(compact){showCheckout();message('checkout-message','Shopify has not confirmed this payment yet. If you have already paid, do not pay again. Check again shortly or contact the shop.');}
  else{acceptSession(r.session);message('checkout-message',t("Paiement pas encore confirmé. Réessayez dans quelques instants.","Payment is not yet confirmed. Try again shortly."));}
 },'checkout-message');
-
-$('refresh-results').onclick=()=>run($('refresh-results'),async()=>{
- if(mode==='live'){
-  const r=await api('session');
-  if(!r.session)throw new Error(t("Session expirée.","Session expired."));
-  acceptSession(r.session)
- }else if(demoPaid)drawResults()
-},'results-notice');
-
+$('refresh-results').onclick=()=>run($('refresh-results'),async()=>{if(mode==='live'){const r=await api('session');if(!r.session)throw new Error(t("Session expirée.","Session expired."));acceptSession(r.session)}else if(demoPaid)drawResults()},'results-notice');
 $('reset-checkout').onclick=()=>reset($('reset-checkout'));
 $('reset-results').onclick=()=>reset($('reset-results'));
 $('buy').onclick=()=>run($('buy'),async()=>{
  if(mode==='demo'){message('results-notice',t("Démonstration : aucun article réel n’a été ajouté au panier.","Demo: no real item was added to your basket."));return}
  const r=await api('buy',{variantIds:[...basket]});location.assign(r.checkoutUrl)
 },'results-notice');
-
-// INITIALISE APPLICATION
-
 (async()=>{
  try{
   initialiseRoom();
@@ -1478,9 +1483,7 @@ $('buy').onclick=()=>run($('buy'),async()=>{
   $('privacy-link').href=c.privacyUrl;
   $('support-link').href=c.supportUrl;
   $('demo-notice').hidden=mode!=='demo';
-
   installProgressStyles();
-
   if(compact)installLibraryStyles();
   if(compact&&mode==='live'&&allLibraryView()){
    try{products=(await api('catalog')).products}catch{}
@@ -1506,6 +1509,8 @@ $('buy').onclick=()=>run($('buy'),async()=>{
    session=prior;
    if(mode==='live')renderHistory();
    const current=requestedProduct();
+   // A Shopify link opens its selected product, never the library by default.
+   // A previously tried item stays on its product page with its saved result.
    reuseSelection=!!(!libraryView()&&prior?.state==='paid'&&prior.hasPhoto&&current);
    if(reuseSelection)adoptRoom(room,true);
    initialiseCompactSelection();
@@ -1516,6 +1521,7 @@ $('buy').onclick=()=>run($('buy'),async()=>{
    if(mode==='live'){
     if(libraryView()&&!prior){compactReady=false;message('global-notice','This try-on library is no longer available. Return to the shop to start a new session.')}
     renderHistory();
+    // One legacy lookup preserves access to sessions from before this upgrade.
     if(room)api('session',undefined,null).then(r=>{
      if(r.session)rememberSession(r.session,null);
     }).catch(()=>{});
@@ -1536,3 +1542,6 @@ $('buy').onclick=()=>run($('buy'),async()=>{
   if(compact){compactReady=false;$('photo-stage').hidden=true;$('shop-return').hidden=false;updateVerify()}
  }
 })();
+
+
+
