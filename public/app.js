@@ -17,6 +17,329 @@ let compactReady=false;
 
 const variantPreferences=new Map();
 
+/* INDEPENDENT ESSEX COUTURE SESSIONS */
+
+const ROOM_ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const HISTORY_KEY='mylook_essex_history_v1';
+
+let room=null;
+let historyEntries=[];
+let historyPanel=null;
+
+function newRoomId(){
+
+ if(typeof crypto.randomUUID==='function'){
+  return crypto.randomUUID();
+ }
+
+ const bytes=crypto.getRandomValues(
+  new Uint8Array(16)
+ );
+
+ bytes[6]=(bytes[6]&15)|64;
+ bytes[8]=(bytes[8]&63)|128;
+
+ const h=Array.from(
+  bytes,
+  b=>b.toString(16).padStart(2,'0')
+ ).join('');
+
+ return h.slice(0,8)+'-'
+  +h.slice(8,12)+'-'
+  +h.slice(12,16)+'-'
+  +h.slice(16,20)+'-'
+  +h.slice(20);
+}
+
+function initialiseRoom(){
+
+ if(!compact)return;
+
+ const url=new URL(location.href);
+
+ const supplied=url.searchParams.get('room');
+
+ if(supplied&&ROOM_ID.test(supplied)){
+
+  room=supplied.toLowerCase();
+
+  return;
+ }
+
+ if(
+  supplied===null&&
+  url.searchParams.get('legacy')==='1'
+ ){
+  return;
+ }
+
+ if(
+  supplied===null&&
+  !url.searchParams.has('variant')
+ ){
+  return;
+ }
+
+ room=newRoomId();
+
+ url.searchParams.set('room',room);
+
+ url.searchParams.delete('legacy');
+
+ history.replaceState(
+  history.state,
+  '',
+  url.href
+ );
+}
+
+/* PREVIOUS TRY-ONS */
+
+function validHistoryEntry(x){
+
+ return x&&
+
+  (
+   x.key==='legacy'||
+   typeof x.key==='string'&&ROOM_ID.test(x.key)
+  )&&
+
+  typeof x.title==='string'&&
+  x.title.length<=150&&
+
+  typeof x.variant==='string'&&
+  (
+   /^\d+$/.test(x.variant)||
+   x.variant===''
+  )&&
+
+  Number.isFinite(x.expiresAt)&&
+  x.expiresAt>Date.now()&&
+  Number.isFinite(x.updatedAt);
+}
+
+function readHistory(){
+
+ try{
+
+  const saved=JSON.parse(
+   localStorage.getItem(HISTORY_KEY)||'[]'
+  );
+
+  if(Array.isArray(saved)){
+   historyEntries=saved;
+  }
+
+ }catch{}
+
+ historyEntries=historyEntries
+  .filter(validHistoryEntry)
+  .sort((a,b)=>b.updatedAt-a.updatedAt)
+  .slice(0,30);
+
+ return historyEntries;
+}
+
+function writeHistory(){
+
+ historyEntries=historyEntries
+  .filter(validHistoryEntry)
+  .sort((a,b)=>b.updatedAt-a.updatedAt)
+  .slice(0,30);
+
+ try{
+
+  localStorage.setItem(
+   HISTORY_KEY,
+   JSON.stringify(historyEntries)
+  );
+
+ }catch{}
+}
+
+function renderHistory(){
+
+ if(!compact)return;
+
+ const entries=readHistory().filter(
+  x=>x.key!==(room||'legacy')
+ );
+
+ if(!entries.length){
+
+  if(historyPanel){
+   historyPanel.hidden=true;
+  }
+
+  return;
+ }
+
+ if(!historyPanel){
+
+  historyPanel=el(
+   'details',
+   'photo-details'
+  );
+
+  const app=$('app');
+
+  app.insertBefore(
+   historyPanel,
+   $('studio')
+  );
+ }
+
+ historyPanel.hidden=false;
+
+ historyPanel.replaceChildren();
+
+ historyPanel.append(
+  el('summary','','Previous try-ons')
+ );
+
+ const list=el('ul');
+
+ for(const item of entries){
+
+  const li=el('li');
+
+  const link=el(
+   'a',
+   'text-button',
+
+   item.title+' — '+
+
+   new Date(item.updatedAt)
+    .toLocaleString(
+     'en-GB',
+     {
+      day:'numeric',
+      month:'short',
+      hour:'2-digit',
+      minute:'2-digit'
+     }
+    )
+  );
+
+  const url=new URL(
+   location.pathname,
+   location.origin
+  );
+
+  if(item.variant){
+   url.searchParams.set(
+    'variant',
+    item.variant
+   );
+  }
+
+  if(item.key==='legacy'){
+
+   url.searchParams.set('legacy','1');
+
+  }else{
+
+   url.searchParams.set('room',item.key);
+  }
+
+  link.href=url.href;
+  link.target='_blank';
+  link.rel='noopener';
+
+  li.append(link);
+
+  list.append(li);
+ }
+
+ historyPanel.append(
+  list,
+  el(
+   'p',
+   'fine',
+   'Sessions are available in this browser until they expire (normally 24 hours).'
+  )
+ );
+}
+
+function rememberSession(s,scope=room){
+
+ if(
+  !compact||
+  mode!=='live'||
+  !s||
+  s.brand!==brand
+ ){
+  return;
+ }
+
+ const expiresAt=Date.parse(s.expiresAt);
+
+ if(
+  !Number.isFinite(expiresAt)||
+  expiresAt<=Date.now()
+ ){
+  return;
+ }
+
+ const key=scope||'legacy';
+
+ const first=s.jobs?.[0]?.product;
+
+ const raw=String(
+  first?.id||''
+ ).split('/').pop();
+
+ const variant=/^\d+$/.test(raw)
+  ?raw
+  :'';
+
+ const title=String(
+  first?.title||'My Look session'
+ ).slice(0,150);
+
+ const previous=readHistory().find(
+  x=>x.key===key
+ );
+
+ historyEntries=historyEntries.filter(
+  x=>x.key!==key
+ );
+
+ historyEntries.push({
+
+  key,
+  variant,
+  title,
+  expiresAt,
+
+  updatedAt:
+   previous?.updatedAt||Date.now()
+
+ });
+
+ writeHistory();
+
+ renderHistory();
+}
+
+function forgetSession(){
+
+ if(!compact)return;
+
+ const key=room||'legacy';
+
+ historyEntries=readHistory().filter(
+  x=>x.key!==key
+ );
+
+ writeHistory();
+
+ renderHistory();
+}
+
+/* LANGUAGE AND CURRENCY */
+
 const t=(fr,en)=>isUK?en:fr;
 
 const money=p=>new Intl.NumberFormat(
@@ -75,21 +398,34 @@ const pending=new Set([
 ]);
 
 const message=(id,msg)=>{
+
  const x=$(id);
+
  x.textContent=msg||'';
+
  x.hidden=!msg;
 };
 
-const run=async(button,callback,err='global-notice')=>{
+const run=async(
+ button,
+ callback,
+ err='global-notice'
+)=>{
+
  if(busy)return;
 
  busy=true;
+
  button.disabled=true;
+
  message(err,'');
 
  try{
+
   await callback();
+
  }catch(e){
+
   message(
    err,
    e.message||t(
@@ -97,28 +433,46 @@ const run=async(button,callback,err='global-notice')=>{
     "Something went wrong."
    )
   );
+
  }finally{
+
   busy=false;
+
   button.disabled=false;
+
   updateVerify();
+
   updateBuy();
  }
 };
 
-async function api(op,body){
+/* API CONNECTION */
+
+async function api(op,body,scope=room){
+
+ const query=new URLSearchParams({
+  brand,
+  op
+ });
+
+ if(scope){
+  query.set('room',scope);
+ }
 
  const r=await fetch(
-  '/api/my-look?brand='+encodeURIComponent(brand)
-  +'&op='+encodeURIComponent(op),
+  '/api/my-look?'+query.toString(),
   {
    credentials:'same-origin',
    cache:'no-store',
 
    ...(body===undefined?{}:{
+
     method:'POST',
+
     headers:{
      'Content-Type':'application/json'
     },
+
     body:JSON.stringify(body)
    })
   }
@@ -127,6 +481,7 @@ async function api(op,body){
  const data=await r.json().catch(()=>null);
 
  if(!r.ok||!data?.ok){
+
   throw new Error(
    data?.error||t(
     "Le service est momentanément indisponible.",
@@ -140,12 +495,20 @@ async function api(op,body){
 
 function stage(name){
 
- for(const id of ['select','photo','checkout','results']){
+ for(const id of [
+  'select',
+  'photo',
+  'checkout',
+  'results'
+ ]){
 
   $(id+'-stage').hidden=
    compact&&name==='select'
-    ? id!=='select'&&(id!=='photo'||!compactReady)
-    : id!==name;
+
+    ?id!=='select'&&
+     (id!=='photo'||!compactReady)
+
+    :id!==name;
  }
 
  const step=
@@ -155,7 +518,9 @@ function stage(name){
     ?2
     :3;
 
- document.querySelectorAll('[data-step]').forEach(
+ document.querySelectorAll(
+  '[data-step]'
+ ).forEach(
   x=>x.classList.toggle(
    'active',
    Number(x.dataset.step)===step
@@ -192,7 +557,9 @@ function image(p,kind='garment'){
  const n=el('img');
 
  n.src=p.image;
+
  n.alt=p.title+' '+(p.color||'');
+
  n.loading='lazy';
 
  return n;
@@ -205,20 +572,24 @@ function getSelected(){
   .filter(Boolean);
 }
 
-/* ESSEX COUTURE — AUTOMATIC PRODUCT SELECTION */
+/* LOAD SELECTED SHOPIFY PRODUCT */
 
 function initialiseCompactSelection(){
 
  compactReady=false;
+
  focusedProduct=null;
+
  initialVariant=null;
 
  variantPreferences.clear();
+
  selected.clear();
 
  if(mode==='demo'){
 
   initialVariant=products[0]||null;
+
   focusedProduct=null;
 
  }else{
@@ -236,6 +607,7 @@ function initialiseCompactSelection(){
   }
 
   if(initialVariant){
+
    focusedProduct=initialVariant.productId;
   }
  }
@@ -256,7 +628,7 @@ function initialiseCompactSelection(){
  }
 }
 
-/* ESSEX COUTURE — COLOUR PHOTO SELECTOR */
+/* ESSEX COUTURE COLOUR SELECTOR */
 
 function drawCompactProducts(){
 
@@ -265,8 +637,11 @@ function drawCompactProducts(){
  grid.replaceChildren();
 
  $('selection-count').hidden=!compactReady;
+
  $('colour-help').hidden=!compactReady;
+
  $('product-title').hidden=!compactReady;
+
  $('shop-return').hidden=compactReady;
 
  if(!compactReady){
@@ -287,8 +662,11 @@ function drawCompactProducts(){
  }
 
  const relevant=
+
   mode==='demo'
+
    ?products
+
    :products.filter(
     p=>p.productId===focusedProduct
    );
@@ -331,15 +709,19 @@ function drawCompactProducts(){
  for(const [key,variants] of ordered){
 
   const p=
+
    variants.find(
     v=>v.id===selected.get(key)
    )
+
    ||variants.find(
     v=>v.id===variantPreferences.get(key)
    )
+
    ||variants.find(
     v=>v.size&&v.size===initialVariant.size
    )
+
    ||variants[0];
 
   const active=selected.has(key);
@@ -366,6 +748,7 @@ function drawCompactProducts(){
 
   button.setAttribute(
    'aria-label',
+
    colour
    +(active?', selected':'')
    +(p.size?', '+p.size:'')
@@ -404,8 +787,11 @@ function drawCompactProducts(){
    if(busy)return;
 
    if(selected.has(key)){
+
     selected.delete(key);
+
    }else if(selected.size<3){
+
     selected.set(key,p.id);
    }
 
@@ -466,7 +852,11 @@ function drawCompactProducts(){
     );
 
     if(selected.has(key)){
-     selected.set(key,sizes.value);
+
+     selected.set(
+      key,
+      sizes.value
+     );
     }
 
     drawCompactProducts();
@@ -501,26 +891,31 @@ function drawCompactProducts(){
  }
 
  if(!$('select-stage').hidden){
+
   $('photo-stage').hidden=false;
  }
 
  $('selected-details').textContent=
   selected.size
+
    ?selected.size
     +' try-on'
     +(selected.size===1?'':'s')
     +' selected'
+
    :'Select at least one colour';
 
  updateVerify();
 }
 
-/* LAURA JANE PARIS — ORIGINAL PRODUCT CATALOGUE */
+/* LAURA JANE PARIS CATALOGUE */
 
 function drawProducts(){
 
  if(compact){
+
   drawCompactProducts();
+
   return;
  }
 
@@ -551,14 +946,13 @@ function drawProducts(){
    v=>v.id===selected.get(key)
   )||variants[0];
 
-  if(!variants.some(
-   v=>[
-    v.title,
-    v.color,
-    v.variantTitle,
-    v.size
-   ].join(' ').toLowerCase().includes(term)
-  )){
+  if(!variants.some(v=>[
+   v.title,
+   v.color,
+   v.variantTitle,
+   v.size
+  ].join(' ').toLowerCase().includes(term))){
+
    continue;
   }
 
@@ -594,11 +988,13 @@ function drawProducts(){
   );
 
   row.append(
+
    el(
     'span',
     'muted',
     p.color||p.variantTitle||''
    ),
+
    el('strong','',money(p.price))
   );
 
@@ -617,7 +1013,8 @@ function drawProducts(){
    const opt=el(
     'option',
     '',
-    v.size||v.variantTitle||
+    v.size||
+    v.variantTitle||
     t("Taille unique","One size")
    );
 
@@ -631,44 +1028,59 @@ function drawProducts(){
   const button=el(
    'button',
    'select-look',
+
    selected.has(key)
+
     ?t("✓ Sélectionné","✓ Selected")
+
     :t("+ Choisir ce look","+ Choose this look")
   );
 
   button.disabled=
    !selected.has(key)&&selected.size>=3;
 
-  variant.addEventListener('change',()=>{
+  variant.addEventListener(
+   'change',
+   ()=>{
 
-   if(selected.has(key)){
+    if(selected.has(key)){
 
-    selected.set(key,variant.value);
+     selected.set(
+      key,
+      variant.value
+     );
+
+     drawProducts();
+
+    }else{
+
+     const v=variants.find(
+      v=>v.id===variant.value
+     );
+
+     media.replaceChildren(image(v));
+
+     row.lastChild.textContent=money(v.price);
+    }
+   }
+  );
+
+  button.addEventListener(
+   'click',
+   ()=>{
+
+    if(selected.has(key)){
+
+     selected.delete(key);
+
+    }else if(selected.size<3){
+
+     selected.set(key,variant.value);
+    }
 
     drawProducts();
-
-   }else{
-
-    const v=variants.find(
-     v=>v.id===variant.value
-    );
-
-    media.replaceChildren(image(v));
-
-    row.lastChild.textContent=money(v.price);
    }
-  });
-
-  button.addEventListener('click',()=>{
-
-   if(selected.has(key)){
-    selected.delete(key);
-   }else if(selected.size<3){
-    selected.set(key,variant.value);
-   }
-
-   drawProducts();
-  });
+  );
 
   body.append(
    title,
@@ -703,11 +1115,14 @@ function drawProducts(){
   selected.size+' / 3';
 
  $('selection-text').firstElementChild.textContent=
+
   selected.size
+
    ?selected.size+t(
     " look(s) sélectionné(s)",
     " look(s) selected"
    )
+
    :t(
     "Choisissez jusqu’à 3 looks",
     "Choose up to 3 looks"
@@ -731,25 +1146,22 @@ function drawSummary(root,items){
 
  for(const p of items){
 
-  const r=el(
-   'div',
-   'mini-look'
-  );
+  const r=el('div','mini-look');
 
-  const thumb=el(
-   'div',
-   'mini-thumb'
-  );
+  const thumb=el('div','mini-thumb');
 
   thumb.append(image(p));
 
   const text=el('div');
 
   text.append(
+
    el('strong','',p.title),
+
    el(
     'small',
     'muted',
+
     [p.color,p.size]
      .filter(Boolean)
      .join(' · ')
@@ -762,7 +1174,7 @@ function drawSummary(root,items){
  }
 }
 
-/* PHOTO UPLOAD AND CROPPING */
+/* PHOTO UPLOAD */
 
 function renderPhoto(){
 
@@ -782,9 +1194,11 @@ function renderPhoto(){
  if($('crop').checked){
 
   const zoom=Number($('zoom').value);
+
   const ratio=4/5;
 
   sw=Math.min(w,h*ratio)/zoom;
+
   sh=sw/ratio;
 
   sx=(w-sw)*
@@ -800,6 +1214,7 @@ function renderPhoto(){
  );
 
  canvas.width=Math.round(sw*scale);
+
  canvas.height=Math.round(sh*scale);
 
  const ctx=canvas.getContext('2d');
@@ -825,8 +1240,7 @@ function renderPhoto(){
   canvas.height
  );
 
- $('crop-options').hidden=
-  !$('crop').checked;
+ $('crop-options').hidden=!$('crop').checked;
 
  updateVerify();
 }
@@ -834,6 +1248,7 @@ function renderPhoto(){
 function updateVerify(){
 
  $('verify-photo').disabled=
+
   busy||
   !mode||
   !selected.size||
@@ -970,9 +1385,12 @@ function clearPhoto(){
 
 function showCheckout(){
 
+ rememberSession(session);
+
  stage('checkout');
 
  const items=
+
   session
    ?session.jobs.map(j=>j.product)
    :getSelected();
@@ -986,13 +1404,16 @@ function showCheckout(){
   items.length;
 
  message(
+
   'checkout-message',
 
   mode==='demo'
+
    ?t(
     "Photo prête pour la démonstration. Aucun paiement réel ni contrôle IA ne sera effectué.",
     "Photo ready for the demo. No real payment or AI check will take place."
    )
+
    :session.check?.message||t(
     "Votre photo a passé la vérification initiale.",
     "Your photo passed the initial check."
@@ -1000,11 +1421,14 @@ function showCheckout(){
  );
 
  $('pay').textContent=
+
   mode==='demo'
+
    ?t(
     "Simuler le pass (0 €)",
     "Simulate pass (£0)"
    )
+
    :t(
     "Préparer mon paiement Shopify ↗",
     "Prepare my Shopify checkout ↗"
@@ -1030,9 +1454,35 @@ function showCheckout(){
  scrollStudio();
 }
 
-/* VIRTUAL TRY-ON RESULTS */
+/* PRIVATE RESULT IMAGE LINKS */
+
+function resultLink(value){
+
+ const url=new URL(
+  value,
+  location.origin
+ );
+
+ if(
+  room&&
+  url.origin===location.origin&&
+  url.pathname==='/api/my-look'
+ ){
+
+  url.searchParams.set(
+   'room',
+   room
+  );
+ }
+
+ return url.href;
+}
+
+/* DISPLAY AI RESULTS */
 
 function drawResults(){
+
+ rememberSession(session);
 
  stage('results');
 
@@ -1076,7 +1526,7 @@ function drawResults(){
    const img=el('img');
 
    img.src=
-    job.resultUrl+
+    resultLink(job.resultUrl)+
     '&v='+job.attempts;
 
    img.alt=t(
@@ -1092,11 +1542,14 @@ function drawResults(){
     el(
      'span',
      '',
+
      pending.has(job.state)
+
       ?t(
        "Création en cours…",
        "Creating your look…"
       )
+
       :t(
        "Rendu indisponible",
        "Preview unavailable"
@@ -1111,7 +1564,9 @@ function drawResults(){
   );
 
   body.append(
+
    el('h3','',p.title),
+
    el(
     'p',
     'muted',
@@ -1144,7 +1599,9 @@ function drawResults(){
      t("Télécharger","Download")
     );
 
-    download.href=job.resultUrl;
+    download.href=resultLink(
+     job.resultUrl
+    );
 
     download.download='my-look.jpg';
 
@@ -1182,7 +1639,9 @@ function drawResults(){
      );
 
      redo.onclick=()=>run(
+
       redo,
+
       async()=>{
 
        session=(
@@ -1195,8 +1654,8 @@ function drawResults(){
        drawResults();
 
        startLoop();
-
       },
+
       'results-notice'
      );
 
@@ -1213,14 +1672,16 @@ function drawResults(){
 
    checkbox.type='checkbox';
 
-   checkbox.checked=
-    basket.has(p.id);
+   checkbox.checked=basket.has(p.id);
 
    checkbox.onchange=()=>{
 
     if(checkbox.checked){
+
      basket.add(p.id);
+
     }else{
+
      basket.delete(p.id);
     }
 
@@ -1228,7 +1689,9 @@ function drawResults(){
    };
 
    label.append(
+
     checkbox,
+
     el(
      'span',
      '',
@@ -1278,10 +1741,10 @@ function drawResults(){
 
 function updateBuy(){
 
- $('buy').disabled=
-  busy||!basket.size;
+ $('buy').disabled=busy||!basket.size;
 
  $('basket-summary').textContent=
+
   basket.size
 
    ?basket.size+t(
@@ -1294,6 +1757,8 @@ function updateBuy(){
     "Your shopping selection"
    );
 }
+
+/* RESTORE CURRENT SESSION ONLY */
 
 function acceptSession(s){
 
@@ -1326,7 +1791,7 @@ function acceptSession(s){
  }
 }
 
-/* CHECK PAYMENT AND AI GENERATION */
+/* PAYMENT AND AI GENERATION MONITOR */
 
 async function startLoop(){
 
@@ -1405,6 +1870,7 @@ async function startLoop(){
      if(!next.jobs.some(
       j=>pending.has(j.state)
      )){
+
       break;
      }
 
@@ -1421,6 +1887,7 @@ async function startLoop(){
 
     message(
      'global-notice',
+
      e.message+t(
       " Les résultats déjà obtenus restent disponibles. Réessayez avec Actualiser.",
       " Your existing results remain available. Try Refresh."
@@ -1437,13 +1904,14 @@ async function startLoop(){
  }
 }
 
-/* RESET SESSION */
+/* DELETE CURRENT SESSION ONLY */
 
 async function reset(button){
 
  if(
   mode==='live'&&
   session&&
+
   !confirm(
    t(
     "Supprimer les photos et la séance ? Cette action ne déclenche pas de remboursement automatique.",
@@ -1451,16 +1919,21 @@ async function reset(button){
    )
   )
  ){
+
   return;
  }
 
  await run(
+
   button,
+
   async()=>{
 
    if(mode==='live'&&session){
 
     await api('delete',{});
+
+    forgetSession();
    }
 
    session=null;
@@ -1474,6 +1947,7 @@ async function reset(button){
    clearPhoto();
 
    if(compact){
+
     initialiseCompactSelection();
    }
 
@@ -1489,10 +1963,12 @@ async function reset(button){
 /* PAGE EVENTS */
 
 if($('begin')){
+
  $('begin').onclick=scrollStudio;
 }
 
 if($('search')){
+
  $('search').oninput=drawProducts;
 }
 
@@ -1525,6 +2001,7 @@ $('choose-file').onclick=
 $('replace-file').onclick=()=>{
 
  if(!busy){
+
   $('photo-file').click();
  }
 };
@@ -1565,7 +2042,7 @@ $('consent').onchange=
 $('adult').onchange=
 updateVerify;
 
-/* VERIFY PHOTO */
+/* VERIFY PHOTO BEFORE PAYMENT */
 
 $('verify-photo').onclick=()=>run(
 
@@ -1604,7 +2081,9 @@ $('verify-photo').onclick=()=>run(
   );
 
   const r=await api(
+
    'prepare',
+
    {
     adult:true,
     consent:true,
@@ -1643,13 +2122,18 @@ $('pay').onclick=()=>run(
    demoPaid=true;
 
    session={
+
     state:'paid',
 
     jobs:getSelected().map(
      (product,i)=>({
+
       id:'demo-'+i,
+
       product,
+
       state:'completed',
+
       attempts:2,
 
       message:t(
@@ -1677,7 +2161,7 @@ $('pay').onclick=()=>run(
  }
 );
 
-/* CHECK PAYMENT BUTTON */
+/* MANUAL PAYMENT CHECK */
 
 $('check-payment').onclick=()=>run(
 
@@ -1793,6 +2277,8 @@ $('buy').onclick=()=>run(
 
  try{
 
+  initialiseRoom();
+
   const c=await api('config');
 
   if(c.brand!==brand){
@@ -1840,6 +2326,43 @@ $('buy').onclick=()=>run(
 
    initialiseCompactSelection();
 
+   if(mode==='live'){
+
+    renderHistory();
+
+    /* RECOVER PREVIOUS SESSIONS */
+
+    if(room){
+
+     api(
+      'session',
+      undefined,
+      null
+     ).then(r=>{
+
+      if(r.session){
+
+       rememberSession(
+        r.session,
+        null
+       );
+      }
+
+     }).catch(()=>{});
+    }
+
+    window.addEventListener(
+     'storage',
+     e=>{
+
+      if(e.key===HISTORY_KEY){
+
+       renderHistory();
+      }
+     }
+    );
+   }
+
   }else{
 
    const variant=new URLSearchParams(
@@ -1885,6 +2408,7 @@ $('buy').onclick=()=>run(
   );
 
   if($('to-photo')){
+
    $('to-photo').disabled=true;
   }
 
