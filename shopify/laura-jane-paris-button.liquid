@@ -1,0 +1,30 @@
+{% comment %}
+  OPTIONAL: Add as a Custom Liquid block to a test product template.
+  Replace YOUR-FASHION-MY-LOOK-PROJECT.vercel.app with your deployed My Look address.
+  Publish only once live payment, consent and generation tests are successful.
+  This link passes only a public product variant ID, never a customer photo.
+  The selected size/color on the fitting room can be changed before checkout.
+{% endcomment %}
+{% if product %}
+  <a id="my-look-{{ section.id }}"
+     href="https://YOUR-FASHION-MY-LOOK-PROJECT.vercel.app/?variant={{ product.selected_or_first_available_variant.id }}"
+     target="_blank" rel="noopener"
+     style="display:block;text-align:center;border:1px solid #533d33;color:#533d33;padding:14px;margin:12px 0;text-decoration:none;">
+    Essayez-le sur votre photo — 1,99 € / jusqu’à 3 looks
+  </a>
+  <script>
+    (function(){
+      const link=document.getElementById('my-look-{{ section.id }}');
+      if(!link)return;
+      function sync(){
+        const form=document.querySelector('form[action*="/cart/add"]');
+        const id=form?.querySelector('[name="id"]')?.value;
+        if(id&&/^\d+$/.test(id)){
+          const url=new URL(link.href);url.searchParams.set('variant',id);link.href=url.toString();
+        }
+      }
+      document.addEventListener('change',()=>setTimeout(sync,100));
+      link.addEventListener('click',sync);
+    })();
+  </script>
+{% endif %}

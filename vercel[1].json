@@ -1,0 +1,11 @@
+{
+  "framework": null,
+  "outputDirectory": "public",
+  "cleanUrls": true,
+  "functions": {
+    "api/my-look.js": {"maxDuration":120},
+    "api/shopify-paid.js": {"maxDuration":30},
+    "api/cleanup.js": {"maxDuration":60}
+  },
+  "crons": [{"path":"/api/cleanup", "schedule":"0 * * * *"}]
+}

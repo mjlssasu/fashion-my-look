@@ -1,0 +1,41 @@
+# Keep all three switches false until the demo is approved.
+MYLOOK_LIVE=false
+LJP_LIVE=false
+ESSEX_LIVE=false
+
+# Shared infrastructure (server only)
+APP_ORIGIN=https://YOUR-FASHION-MY-LOOK-PROJECT.vercel.app
+APP_SESSION_SECRET=GENERATE_A_LONG_RANDOM_SECRET
+DATABASE_URL=
+BLOB_READ_WRITE_TOKEN=
+FAL_KEY=
+OPENAI_API_KEY=
+OPENAI_VISION_MODEL=gpt-4.1-mini
+CRON_SECRET=
+SHOPIFY_API_VERSION=2026-10
+
+# Laura Jane Paris (France, EUR, 1.99)
+LJP_SHOP_DOMAIN=
+LJP_STOREFRONT_URL=https://laurajaneparis.fr
+LJP_STOREFRONT_ACCESS_TOKEN=
+LJP_WEBHOOK_SECRET=
+LJP_COLLECTION_HANDLE=my-look
+LJP_PASS_VARIANT_ID=
+LJP_SUPPORT_URL=mailto:info@laurajaneparis.fr
+LJP_PRIVACY_POLICY_URL=https://laurajaneparis.fr/policies/privacy-policy
+
+# Essex Couture (United Kingdom, GBP, 1.99)
+ESSEX_SHOP_DOMAIN=
+ESSEX_STOREFRONT_URL=https://essexcouture.com
+ESSEX_STOREFRONT_ACCESS_TOKEN=
+ESSEX_WEBHOOK_SECRET=
+ESSEX_COLLECTION_HANDLE=my-look
+ESSEX_PASS_VARIANT_ID=
+# Confirm the actual support and privacy links before launch.
+ESSEX_SUPPORT_URL=https://essexcouture.com/pages/contact
+ESSEX_PRIVACY_POLICY_URL=https://essexcouture.com/policies/privacy-policy
+
+# Shared daily limits across both brands
+MAX_PHOTO_CHECKS_PER_DAY=80
+MAX_PHOTO_CHECKS_PER_IP_DAY=5
+MAX_RESERVED_LOOKS_PER_DAY=120

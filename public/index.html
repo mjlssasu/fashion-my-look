@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="fr" data-brand="ljp">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#f8f5ef">
+<title>My Look — Laura Jane Paris</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="wordmark" href="/" aria-label="My Look Laura Jane Paris">LAURA JANE<span>PARIS</span></a>
+  <div class="brand-right">MY LOOK <span class="mini-divider"></span> <a id="shop-link" href="https://laurajaneparis.fr">La boutique ↗</a></div>
+</header>
+<main class="layout" id="app">
+  <section class="hero">
+    <div class="hero-content">
+      <span class="eyebrow">Votre cabine d'essayage virtuelle</span>
+      <h1>Imaginez-le.<br><em>Portez-le.</em></h1>
+      <p>Découvrez les pièces que vous aimez sur votre propre photo. Trois looks, une seule envie : trouver votre coup de cœur.</p>
+      <div class="offer"><strong>1,99 €</strong><span>Jusqu'à 3 essayages<br>sans abonnement</span></div>
+      <button class="primary hero-cta" id="begin">Créer mes looks <span aria-hidden="true">↘</span></button>
+    </div>
+    <div class="hero-art" aria-label="Exemple de robe rose portée par une mannequin virtuelle">
+      <div class="sheet hero-panel" style="--col:0%;--row:100%"></div>
+      <div class="hero-art-card"><span>MY LOOK</span><strong>Votre style, autrement.</strong><small>Aperçu virtuel illustratif</small></div>
+    </div>
+  </section>
+  <div class="demo-notice" id="demo-notice" hidden>Mode démonstration — les modèles et résultats sont des exemples fictifs. Aucune photo n'est transmise et aucun paiement n'est effectué.</div>
+  <div class="error-notice" id="global-notice" role="status" aria-live="polite" hidden></div>
+  <section id="studio" class="studio">
+    <div class="steps" aria-label="Étapes">
+      <div data-step="1" class="step active"><span>1</span>Choisir mes looks</div>
+      <div data-step="2" class="step"><span>2</span>Ma photo</div>
+      <div data-step="3" class="step"><span>3</span>Mes essayages</div>
+    </div>
+    <section id="select-stage">
+      <div class="section-head"><div><span class="eyebrow">La collection</span><h2>Vos trois coups de cœur</h2></div><div class="selection-count" id="count">0 / 3</div></div>
+      <div class="search-row"><label for="search" class="visually-hidden">Rechercher un vêtement</label><input id="search" type="search" placeholder="Rechercher une robe, un coloris…" autocomplete="off"><span id="product-count" class="muted"></span></div>
+      <div class="product-grid" id="products"><div class="loading-box">Chargement des vêtements…</div></div>
+      <div class="bottom-action"><div id="selection-text"><strong>Choisissez jusqu'à 3 looks</strong><span>1,99 € pour votre sélection.</span></div><button class="primary" id="to-photo" disabled>Continuer <span>→</span></button></div>
+    </section>
+    <section id="photo-stage" hidden>
+      <button class="text-button" id="back-to-looks">← Modifier ma sélection</button>
+      <div class="section-head"><div><span class="eyebrow">Votre image</span><h2>À vous de jouer.</h2><p class="muted">Une photo de vous, bien éclairée, en pied ou presque.</p></div></div>
+      <div class="photo-layout">
+        <div class="upload-chamber">
+          <input type="file" id="photo-file" accept="image/jpeg,image/png,image/webp" hidden>
+          <div id="upload-placeholder" class="upload-placeholder">
+            <div class="upload-symbol">＋</div>
+            <h3>Ajoutez votre photo</h3>
+            <p>Photo de téléphone, miroir, fond chargé : choisissez d'abord votre image.</p>
+            <button class="primary" id="choose-file">Choisir une photo</button>
+            <small>JPG, PNG, WebP — max. 15 Mo</small>
+          </div>
+          <div id="photo-preview" hidden>
+            <canvas id="preview" aria-label="Votre photo, aperçu du recadrage"></canvas>
+            <div class="crop-controls">
+              <label><input id="crop" type="checkbox"> Recadrer pour isoler une personne</label>
+              <div id="crop-options" hidden>
+                <label>Zoom <input type="range" id="zoom" min="1" max="3" value="1" step="0.05"></label>
+                <label>Horizontal <input type="range" id="pan-x" min="-1" max="1" value="0" step="0.02"></label>
+                <label>Vertical <input type="range" id="pan-y" min="-1" max="1" value="0" step="0.02"></label>
+              </div>
+              <button class="text-button" id="replace-file">Changer de photo</button>
+            </div>
+          </div>
+        </div>
+        <div class="photo-guide">
+          <h3>Pour un beau résultat</h3>
+          <ul class="tips"><li>Une seule personne adulte visible.</li><li>Visage et corps suffisamment nets.</li><li>Tenez-vous debout si possible ; évitez les vêtements ou objets qui cachent le corps.</li><li>Si d'autres personnes sont présentes, recadrez d'abord la photo.</li></ul>
+          <div class="summary" id="look-summary"></div>
+          <label class="consent"><input id="adult" type="checkbox"><span>Je suis majeure et j'utilise une photo de moi-même.</span></label>
+          <label class="consent"><input id="consent" type="checkbox"><span>J'autorise le traitement de ma photo par les services IA nécessaires (OpenAI et Fal) uniquement pour ces essayages. <a id="privacy-link" href="#" target="_blank" rel="noopener">Confidentialité</a></span></label>
+          <p class="fine">En mode réel, les images de la cabine sont conservées en privé puis supprimées automatiquement après expiration (24 h, nettoyage horaire). Les fournisseurs IA ont leurs propres règles de conservation. Les rendus sont des illustrations, pas une garantie de taille ou de coupe.</p>
+          <p id="photo-msg" role="status" aria-live="polite"></p>
+          <button class="primary full" id="verify-photo" disabled>Vérifier ma photo</button>
+          <small class="fine center">La vérification précède le paiement.</small>
+        </div>
+      </div>
+    </section>
+    <section id="checkout-stage" hidden>
+      <div class="checkout-card">
+        <span class="eyebrow">Votre séance My Look</span>
+        <h2>On y est presque.</h2>
+        <p id="checkout-message"></p>
+        <div id="checkout-looks" class="mini-looks"></div>
+        <div class="price-line"><span>Votre pass <span id="checkout-quantity"></span> essayage(s)</span><strong>1,99 €</strong></div>
+        <button class="primary full" id="pay">Ouvrir le paiement Shopify ↗</button>
+        <a class="primary full" id="payment-url" href="#" target="_blank" rel="noopener" hidden>Payer dans Shopify ↗</a>
+        <button class="secondary full" id="check-payment" hidden>Vérifier mon paiement</button>
+        <p class="fine">Gardez cette page ouverte. Les essayages commencent après confirmation du paiement par Shopify. En démonstration, aucun paiement ne sera demandé.</p>
+        <button class="text-button" id="reset-checkout">Effacer ma séance</button>
+      </div>
+    </section>
+    <section id="results-stage" hidden>
+      <div class="section-head"><div><span class="eyebrow">Votre cabine personnelle</span><h2>Et si c'était vous ?</h2><p class="muted">Comparez vos looks, puis retrouvez la pièce en boutique.</p></div></div>
+      <p class="fine" id="results-notice"></p>
+      <div class="result-grid" id="results"></div>
+      <div class="bottom-action"><div><strong id="basket-summary">Votre sélection boutique</strong><span>Choisissez les pièces qui vous plaisent.</span></div><button id="buy" class="primary" disabled>Voir mon panier ↗</button></div>
+      <div class="session-actions"><button class="text-button" id="refresh-results">Actualiser les résultats</button><button class="text-button danger" id="reset-results">Supprimer mes photos et recommencer</button></div>
+    </section>
+  </section>
+</main>
+<footer><span>Laura Jane Paris</span><p>My Look · Essayage virtuel</p><a href="mailto:info@laurajaneparis.fr" id="support-link">Besoin d'aide ?</a></footer>
+<script src="/app.js" type="module"></script>
+</body>
+</html>

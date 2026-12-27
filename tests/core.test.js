@@ -1,0 +1,17 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
+import {cents,verifyHmac,parsePayment,validateChoice,allowedImage,token,digest,getToken} from '../lib/core.js';
+import {providerPayload} from '../lib/ai.js';
+import {config,assertReady} from '../lib/config.js';
+const ref='12a34567-b890-4c12-8def-123456789abc';
+const order=()=>({id:100,financial_status:'paid',currency:'EUR',presentment_currency:'EUR',line_items:[{variant_id:123,quantity:1,requires_shipping:false,price:'1.99',total_discount:'0.00',properties:[{name:'_mylook_ref',value:ref}]}]});
+test('price conversion exact',()=>{assert.equal(cents('1.99'),199);assert.equal(cents('1.9'),190);assert.equal(cents('1.999'),null);assert.equal(cents('-1.99'),null)});
+test('payment HMAC rejects tampering',()=>{const raw=Buffer.from(JSON.stringify(order()));const sig=createHmac('sha256','secret').update(raw).digest('base64');assert(verifyHmac(raw,sig,'secret'));assert(!verifyHmac(Buffer.concat([raw,Buffer.from(' ')]),sig,'secret'));assert(!verifyHmac(raw,sig,'wrong'))});
+test('only correct paid pass unlocks',()=>{assert.deepEqual(parsePayment(order(),123,"EUR",199),{orderId:'100',ref});for(const [key,value]of [['financial_status','pending'],['currency','USD'],['cancelled_at','today']]){const o=order();o[key]=value;assert.equal(parsePayment(o,123,"EUR",199),null)}});
+test('discount, wrong variant, bad reference, more than one pass rejected',()=>{for(const [k,v]of [['price','0.99'],['quantity',2],['total_discount','1.00'],['properties',[]],['requires_shipping',true],['variant_id',999]]){const o=order();o.line_items[0][k]=v;assert.equal(parsePayment(o,123,"EUR",199),null)}});
+test('selection capped at 3 distinct looks',()=>{const products=[{id:'a',lookKey:'pink'},{id:'b',lookKey:'pink'},{id:'c',lookKey:'blue'},{id:'d',lookKey:'black'},{id:'e',lookKey:'green'}];assert.equal(validateChoice(['a','c','d'],products).length,3);for(const list of [[],['a','b'],['a','a'],['a','c','d','e'],['x']])assert.throws(()=>validateChoice(list,products));});
+test('only HTTPS trusted image sources',()=>{assert(allowedImage('https://cdn.shopify.com/test.jpg'));assert(allowedImage('https://v3.fal.media/image.jpg','fal'));for(const url of ['http://cdn.shopify.com/test','https://cdn.shopify.com.evil.net/img','https://127.0.0.1/img','https://evil@cdn.shopify.com/img'])assert(!allowedImage(url));});
+test('session tokens nonpredictable and opaque',()=>{const a=token(),b=token();assert.notEqual(a,b);assert.equal(a.length,43);assert.notEqual(digest(a),a);assert.equal(getToken({headers:{cookie:'mylook_session_ljp='+a}},'ljp'),a);assert.equal(getToken({headers:{cookie:'mylook_session_ljp=bad'}},'ljp'),null)});
+test('one provider output per generation; no web search',()=>{const img=Buffer.from('test');const f=providerPayload('fashn',img,img);assert.equal(f.num_samples,1);assert.equal(f.moderation_level,'conservative');const n=providerPayload('nano',img,img);assert.equal(n.num_images,1);assert.equal(n.enable_web_search,false)});
+test('demo by default, live fails closed without credentials',()=>{assert.equal(config('ljp',{}).live,false);assert.throws(()=>assertReady(config('ljp',{}),{}));assert.throws(()=>assertReady(config('ljp',{MYLOOK_LIVE:'true',LJP_LIVE:'true'}),{}))});
