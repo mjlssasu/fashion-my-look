@@ -83,7 +83,11 @@ else if(['approved','checkout','checkout_creating'].includes(pass.session.state)
 return url.href;
 }
 function purchaseNewPass(pass){
-const p=requestedProduct()||[...(pass.session.jobs||[])].reverse().map(j=>products.find(p=>p.id===j.product.id&&inStock(p))).find(Boolean);
+const p=requestedProduct()||[...(pass.session.jobs||[])].reverse().map(j=>{
+const saved=j.product;
+const live=products.find(p=>p.id===saved?.id);
+return saved?.id&&(!live||inStock(live))?(live||saved):null;
+}).find(Boolean);
 if(!p){location.assign($('shop-link').href);return;}
 const url=new URL(location.pathname,location.origin);
 url.searchParams.set('variant',p.id.split('/').pop());
@@ -591,10 +595,11 @@ return !e?.status||[408,425,429].includes(e.status)||e.status>=500;
 }
 const message=(id,msg)=>{const x=$(id);x.textContent=msg||'';x.hidden=!msg};
 const run=async(button,callback,err='global-notice')=>{if(busy)return;busy=true;button.disabled=true;message(err,'');try{await callback()}catch(e){message(err,e.message||t("Une erreur est survenue.","Something went wrong."))}finally{busy=false;button.disabled=false;updateVerify();updateBuy()}};
-async function api(op,body,scope=room){
+async function api(op,body,scope=room,variantIds=null){
 const query=new URLSearchParams({brand,op});
 if(scope)query.set('room',scope);
-const timeout=op==='advance'?135000:['session','passes'].includes(op)?25000:0;
+if(op==='catalog'&&Array.isArray(variantIds)&&variantIds.length)query.set('variants',variantIds.join(','));
+const timeout=op==='advance'?135000:['session','passes','catalog','config'].includes(op)?25000:0;
 const controller=timeout?new AbortController():null;
 const timer=controller?setTimeout(()=>controller.abort(),timeout):null;
 let r,data;
@@ -607,6 +612,12 @@ const error=new Error(data?.error||t("Le service est momentanément indisponible
 error.status=r.ok?502:r.status;throw error;
 }
 return data;
+}
+async function loadProductCatalog(ids,scope=room){
+if(isUK&&!ids.length)return [];
+const data=await api('catalog',undefined,scope,isUK?ids:null);
+if(!Array.isArray(data.products))throw new Error('Could not load your selected product.');
+return data.products;
 }
 function stage(name){
 if(compact){
@@ -1160,6 +1171,31 @@ let allLibraryRoot=null;
 const librarySelections=new Map();
 let allLibraryTimer=null,allLibraryPollRunning=false,allLibraryCursor=null;
 let allLibrarySignature='',allLibraryVersion=0;
+let libraryStockUpdates=[],libraryStockRefresh=0;
+async function refreshLibraryStock(passes){
+// Results are already visible. Recheck stock in small batches of saved
+// variants, without requesting the full shop or delaying photo display.
+const request=++libraryStockRefresh;
+const ids=[...new Set(passes.flatMap(p=>(p.session.jobs||[]).map(j=>j.product?.id)).filter(Boolean))];
+for(let i=0;i<ids.length;i+=5){
+const block=ids.slice(i,i+5);
+try{
+const current=await loadProductCatalog(block,null);
+if(request!==libraryStockRefresh||!allLibraryView())return;
+const byId=new Map(products.map(p=>[p.id,p]));
+for(const id of block)if(!current.some(p=>p.id===id)){
+const saved=passes.flatMap(p=>p.session.jobs||[]).find(j=>j.product?.id===id)?.product;
+if(saved)byId.set(id,{...saved,availableForSale:false});
+}
+for(const p of current)byId.set(p.id,p);
+products=[...byId.values()];
+for(const update of libraryStockUpdates)update();
+}catch{
+// Historic try-on images are useful even if Shopify is unavailable.
+// The server verifies current availability if the customer buys.
+}
+}
+}
 function libraryStateSignature(passes){
 return JSON.stringify(passes.map(p=>[p.room,p.session?.state,p.session?.creditsRemaining,
 (p.session?.jobs||[]).map(j=>[j.id,j.state,j.attempts,j.resultUrl,j.message])]));
@@ -1242,6 +1278,7 @@ const link=el('a','primary full','Choose a product');link.href=$('shop-link').hr
 }
 const back=el('a','secondary full','Back to fitting room');back.href=libraryReturnUrl();controls.append(back);
 allLibraryRoot.replaceChildren(header,controls);
+libraryStockUpdates=[];
 if(!paid.length){
 allLibraryRoot.append(el('p','loading-box','No saved try-ons are available in this browser. Photos expire after 24 hours.'));
 return;
@@ -1322,9 +1359,11 @@ action.append(summary,buy);
 group.append(grid);
 if(cards.length)group.append(action,status);
 allLibraryRoot.append(group);
+libraryStockUpdates.push(updateGroup);
 updateGroup();
 }
 allLibraryRoot.append(el('p','fine','Virtual previews only. Actual size and fit may differ. Photos are available in this browser until your sessions expire.'));
+if(!quiet)void refreshLibraryStock(paid);
 }catch(e){
 if(version===allLibraryVersion)allLibraryRoot.replaceChildren(header,el('p','error-notice',e.message||'Could not load your library. Please try again.'));
 }finally{refresh.disabled=false}
@@ -1512,15 +1551,23 @@ $('demo-notice').hidden=mode!=='demo';
 installProgressStyles();
 if(compact)installLibraryStyles();
 if(compact&&mode==='live'&&allLibraryView()){
-try{products=(await api('catalog')).products}catch{}
 await showAllLibrary();
 return;
 }
 let prior=null;
 if(mode==='demo')products=samples;
 else {
+// Only the selected variant's product is needed on the fitting page.
+// Fetch it concurrently with the session and never scan the entire shop.
+const variant=new URLSearchParams(location.search).get('variant');
+const catalogPromise=loadProductCatalog(variant?[variant]:[]).then(
+result=>({products:result}),error=>({error})
+);
 prior=(await api('session')).session;
-products=(await api('catalog')).products;
+const catalogResult=await catalogPromise;
+if(catalogResult.error&&!prior)throw catalogResult.error;
+products=catalogResult.products||[];
+if(catalogResult.error&&prior)message('global-notice','Product details could not be updated. Your existing try-ons are still available.');
 if(compact&&!libraryView()&&requestedProduct()){
 const explicitReuse=new URLSearchParams(location.search).get('reuse')==='1';
 // Reloading or returning to a paid room opens its original jobs.
