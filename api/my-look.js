@@ -2,7 +2,7 @@ import { translate } from "../lib/i18n.js";
 import { randomUUID } from "node:crypto";
 import { config,assertReady,publicConfig } from "../lib/config.js";
 import { testAccess } from "../lib/test-access.js";
-import { AppError,insist,cleanJson,safeError,token,digest,cookie,UUID,validateChoice,ipBucket,numberLimit,getToken,MAX_LOOKS } from "../lib/core.js";
+import { AppError,insist,cleanJson,safeError,token,digest,cookie,UUID,validateChoice,ipBucket,numberLimit,getToken,sessionRoom,MAX_LOOKS } from "../lib/core.js";
 import { catalog,paymentCart,clothesCart } from "../lib/shopify.js";
 import { decodePhoto,privatePut,privateRead,privateDelete,downloadImage } from "../lib/media.js";
 import { inspectPhoto,inspectResult,submit,poll } from "../lib/ai.js";
@@ -316,6 +316,19 @@ async function availablePasses(sql,req,c) {
     const view=await viewSession(sql,s,candidate.req);
     return {room:candidate.room,session:view.session};
   }));
+}
+
+// Always consult authenticated browser passes before preparing another payment.
+async function guardNewPayment(sql,req,c,current=null){
+  if(c.brand!=="essex")return;
+  const passes=await availablePasses(sql,req,c);
+  const active=passes.find(p=>p.session.state==="paid"&&p.session.hasPhoto===true&&Number(p.session.creditsRemaining)>0);
+  insist(!active,409,"You already have remaining try-ons. Return to your fitting room and use your paid pass.");
+  // An existing checkout may be resumed, but a separate checkout must not be
+  // created while a different payment is waiting to be confirmed.
+  const scope=sessionRoom(req,c.brand);
+  const awaiting=passes.find(p=>["checkout","checkout_creating"].includes(p.session.state)&&(!current||p.room!==scope));
+  insist(!awaiting,409,"A previous payment is awaiting confirmation. Check your payment before purchasing another pass.");
 }
 
 // A paid pass owns exactly three database job slots, including in-progress or
@@ -985,6 +998,7 @@ export default async function handler(req,res){
 
     if(op==="prepare"){
 
+      await guardNewPayment(sql,req,c);
       return await prepare(
         sql,
         req,
@@ -1003,6 +1017,7 @@ export default async function handler(req,res){
 
     if(op==="checkout"){
 
+      await guardNewPayment(sql,req,c,s);
       return cleanJson(res,200,{
         ok:true,
         checkoutUrl:await startCheckout(
