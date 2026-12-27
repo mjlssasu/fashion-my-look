@@ -11,7 +11,7 @@ const variantPreferences=new Map();
 // page URL for refreshes, while each new Shopify navigation gets a new room.
 const ROOM_ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HISTORY_KEY='mylook_essex_history_v1';
-let room=null;
+let room=null, freshNavigation=false, reuseSelection=false;
 let historyEntries=[];
 let historyPanel=null;
 
@@ -28,6 +28,7 @@ function initialiseRoom(){
  if(!compact)return;
  const url=new URL(location.href);
  const supplied=url.searchParams.get('room');
+ freshNavigation=supplied===null&&url.searchParams.has('variant')&&url.searchParams.get('legacy')!=='1';
 
  if(supplied&&ROOM_ID.test(supplied)){
   room=supplied.toLowerCase();
@@ -45,6 +46,42 @@ function initialiseRoom(){
  history.replaceState(history.state,'',url.href);
 }
 
+function adoptRoom(scope,reuse=false){
+ room=scope||null;
+ const url=new URL(location.href);
+ if(room){url.searchParams.set('room',room);url.searchParams.delete('legacy')}
+ else{url.searchParams.delete('room');url.searchParams.set('legacy','1')}
+ if(reuse)url.searchParams.set('reuse','1');else url.searchParams.delete('reuse');
+ history.replaceState(history.state,'',url.href);
+}
+function requestedProduct(){
+ const id=new URLSearchParams(location.search).get('variant')?.trim();
+ return products.find(p=>id&&(p.id===id||p.id.endsWith('/'+id)))||null;
+}
+function paidCredits(s=session){
+ return compact&&s?.state==='paid'&&s.hasPhoto===true
+  ? Math.max(0,Math.min(3,Number(s.creditsRemaining)||0)):0;
+}
+function usedKeys(s=session){return new Set((s?.jobs||[]).map(j=>j.product.lookKey))}
+function usingCredit(){return compact&&reuseSelection&&session?.state==='paid'}
+function selectionLimit(){return usingCredit()?paidCredits():3}
+async function findPass(){
+ // Server validates each browser cookie. Merely editing localStorage or a
+ // room URL cannot unlock another person's payment.
+ const {passes}=await api('passes',undefined,null);
+ const requested=requestedProduct();
+ const paid=passes.filter(x=>x.session.state==='paid');
+ // Continue the most recent available pass; if this colour was already
+ // tried, show its existing result instead of spending a second credit.
+ const active=paid.find(x=>paidCredits(x.session)>0);
+ if(active)return active;
+ const existing=requested&&paid.find(x=>usedKeys(x.session).has(requested.lookKey));
+ if(existing)return existing;
+ // Never offer another checkout while a prior checkout could be confirming.
+ return passes.find(x=>['checkout','checkout_creating'].includes(x.session.state))
+  ||passes.find(x=>x.session.state==='approved'&&requested&&usedKeys(x.session).has(requested.lookKey))
+  ||null;
+}
 function validHistoryEntry(x){
  return x&&
   (x.key==='legacy'||typeof x.key==='string'&&ROOM_ID.test(x.key))&&
@@ -211,7 +248,7 @@ function initialiseCompactSelection(){
  }
  if(initialVariant){
   compactReady=true;
-  selected.set(initialVariant.lookKey,initialVariant.id);
+  if(!usingCredit()||(!usedKeys().has(initialVariant.lookKey)&&selectionLimit()>0))selected.set(initialVariant.lookKey,initialVariant.id);
   variantPreferences.set(initialVariant.lookKey,initialVariant.id);
  }
 }
@@ -237,8 +274,11 @@ function drawCompactProducts(){
  // Keep the original Shopify colour first. Other colours use the original size where available.
  const ordered=[...groups.entries()].sort(([a],[b])=>Number(b===initialVariant.lookKey)-Number(a===initialVariant.lookKey));
  $('product-title').textContent=mode==='demo'?'Demo collection':initialVariant.title;
- $('colour-help').textContent=mode==='demo'?'Choose up to 3 example looks.':'Choose up to 3 colours.';
- $('count').textContent=selected.size+' / '+Math.min(3,groups.size);
+ const limit=selectionLimit(),used=usingCredit()?usedKeys():new Set();
+ if(usingCredit()){for(const key of [...selected.keys()])if(used.has(key))selected.delete(key);for(const key of [...selected.keys()].slice(limit))selected.delete(key);}
+ const count=Math.min(limit,ordered.filter(([key])=>!used.has(key)).length);
+ $('colour-help').textContent=mode==='demo'?'Choose up to 3 example looks.':count===0?'View your existing try-ons.':count===1?'Select your outfit.':'Choose up to '+count+' colours.';
+ $('count').textContent=selected.size+' / '+count;
  grid.classList.toggle('single-colour',groups.size===1);
  for(const [key,variants] of ordered){
   const p=variants.find(v=>v.id===selected.get(key))
@@ -264,14 +304,15 @@ function drawCompactProducts(){
   button.type='button';
   button.setAttribute('aria-pressed',String(active));
   button.setAttribute('aria-label',colour+(active?', selected':'')+(p.size?', '+p.size:''));
-  button.disabled=!active&&selected.size>=3;
-  const tick=el('span','colour-tick',active?'✓':'+');
+  const alreadyTried=used.has(key);
+  button.disabled=alreadyTried||(!active&&selected.size>=limit);
+  const tick=el('span','colour-tick',active||alreadyTried?'✓':'+');
   tick.setAttribute('aria-hidden','true');
-  button.append(tick,el('span','colour-name',colour));
+  button.append(tick,el('span','colour-name',alreadyTried?colour+' · Tried':colour));
   button.onclick=()=>{
    if(busy)return;
    if(selected.has(key))selected.delete(key);
-   else if(selected.size<3)selected.set(key,p.id);
+   else if(selected.size<limit&&!alreadyTried)selected.set(key,p.id);
    variantPreferences.set(key,p.id);
    drawCompactProducts();
    // Keep keyboard focus on the corresponding choice after the grid is redrawn.
@@ -282,7 +323,7 @@ function drawCompactProducts(){
   if(variants.length>1){
    const sizes=el('select','variant colour-size');
    sizes.setAttribute('aria-label','Size for '+colour);
-   sizes.disabled=false;
+   sizes.disabled=alreadyTried;
    for(const v of variants){
     const opt=el('option','',v.size||v.variantTitle||'One size');
     opt.value=v.id;sizes.append(opt);
@@ -306,6 +347,7 @@ function drawCompactProducts(){
  $('selected-details').textContent=selected.size
   ?selected.size+' try-on'+(selected.size===1?'':'s')+' selected'
   :'Select at least one colour';
+ renderPassForm();
  updateVerify();
 }
 function drawProducts(){
@@ -355,8 +397,31 @@ function renderPhoto(){
  $('crop-options').hidden=!$('crop').checked;
  updateVerify();
 }
+function renderPassForm(){
+ if(!compact||!$('paid-photo'))return;
+ const reuse=usingCredit();
+ $('paid-photo').hidden=!reuse;
+ $('photo-guidance').textContent=reuse?'Your original photo is ready for another try-on. No need to upload it again.':'For best results, upload a clear, full-length photo of yourself, facing the camera in good lighting.';
+ $('photo-title').textContent=reuse?'Your photo':'Upload your photo';
+ $('consent-area').hidden=reuse;
+ $('upload-placeholder').hidden=reuse||!!photo;
+ $('photo-preview').hidden=reuse||!photo;
+ $('pass-price').textContent=reuse?paidCredits()+' left':'£1.99';
+ $('pass-description').textContent=reuse?'Pass paid · '+(3-paidCredits())+' of 3 used':'3 virtual try-ons';
+ const remaining=paidCredits();
+ $('verify-photo').textContent=reuse?(remaining===0?'All 3 try-ons used':'Try it on — '+remaining+' try-on'+(remaining===1?'':'s')+' left'):'Try it on — £1.99';
+ $('payment-note').textContent=reuse?'Use your remaining try-ons within your 24-hour session.':'One payment for 3 try-ons. Your photo is checked before payment.';
+ $('view-paid-results').hidden=!reuse;
+ if(reuse){
+  const q=new URLSearchParams({brand,op:'source'});if(room)q.set('room',room);
+  const url='/api/my-look?'+q.toString();
+  if($('paid-photo-img').getAttribute('src')!==url)$('paid-photo-img').src=url;
+ }else $('paid-photo-img').removeAttribute('src');
+}
 function updateVerify(){
- $('verify-photo').disabled=busy||!mode||!selected.size||!photo||!$('adult').checked||!$('consent').checked||$('preview').width<400||$('preview').height<400;
+ const allowed=usingCredit()?selected.size<=paidCredits()&&paidCredits()>0:
+  !!photo&&$('adult').checked&&$('consent').checked&&$('preview').width>=400&&$('preview').height>=400;
+ $('verify-photo').disabled=busy||!mode||!selected.size||!allowed;
 }
 async function localPhoto(file){
  if(!file)return;
@@ -378,12 +443,48 @@ function encodedPhoto(){
 function clearPhoto(){photo?.close?.();photo=null;$('photo-file').value='';$('photo-preview').hidden=true;$('upload-placeholder').hidden=false;$('preview').width=1;$('preview').height=1;$('adult').checked=false;$('consent').checked=false;updateVerify()}
 function showCheckout(){
  rememberSession(session);
+ reuseSelection=false;
  stage('checkout');const items=session?session.jobs.map(j=>j.product):getSelected();
  drawSummary($('checkout-looks'),items);$('checkout-quantity').textContent=items.length;
  message('checkout-message',mode==='demo'?t("Photo prête pour la démonstration. Aucun paiement réel ni contrôle IA ne sera effectué.","Photo ready for the demo. No real payment or AI check will take place."):session.check?.message||t("Votre photo a passé la vérification initiale.","Your photo passed the initial check."));
- $('pay').textContent=mode==='demo'?t("Simuler le pass (0 €)","Simulate pass (£0)"):t("Préparer mon paiement Shopify ↗","Prepare my Shopify checkout ↗");
- $('payment-url').hidden=!session?.checkoutUrl;$('check-payment').hidden=!session?.checkoutUrl;$('pay').hidden=!!session?.checkoutUrl;
- if(session?.checkoutUrl){$('payment-url').href=session.checkoutUrl;startLoop()}
+ if(compact&&mode==='live'){
+  message('checkout-message',session?.state==='checkout_creating'
+   ?'Preparing secure checkout…'
+   :session?.checkoutUrl?'Complete payment in Shopify, then return to this tab. Your try-ons will start automatically.'
+   :'Your photo is checked. Continue to secure Shopify checkout.');
+ }
+ $('pay').textContent=mode==='demo'?t("Simuler le pass (0 €)","Simulate pass (£0)"):compact?'Continue to payment ↗':t("Préparer mon paiement Shopify ↗","Prepare my Shopify checkout ↗");
+ $('payment-url').hidden=!session?.checkoutUrl;$('check-payment').hidden=compact||!session?.checkoutUrl;$('pay').hidden=!!session?.checkoutUrl||session?.state==='checkout_creating';
+ if(session?.checkoutUrl){$('payment-url').href=session.checkoutUrl;startLoop()}else if(session?.state==='checkout_creating')startLoop();
+ scrollStudio();
+}
+function checkoutWindow(){
+ // Open in the click gesture, before async verification, so popup blockers
+ // do not force a second click. Keep My Look open for automatic polling.
+ try{
+  const w=window.open('about:blank','_blank');
+  if(w){
+   try{w.opener=null;w.document.title='My Look — Preparing checkout';
+    w.document.body.textContent='Checking your photo and preparing secure Shopify checkout…';}catch{}
+  }
+  return w;
+ }catch{return null}
+}
+async function goCheckout(tab){
+ const r=await api('checkout',{});
+ session.checkoutUrl=r.checkoutUrl;session.state='checkout';
+ showCheckout();
+ if(tab&&!tab.closed){tab.location.replace(r.checkoutUrl);return true}
+ // If a browser blocked the tab, showCheckout supplies a direct payment link.
+ return false;
+}
+function beginCreditSelection(){
+ if(!paidCredits()||!requestedProduct())return;
+ reuseSelection=true;
+ adoptRoom(room,true);
+ initialiseCompactSelection();
+ stage('select');
+ drawProducts();
  scrollStudio();
 }
 function resultLink(value){
@@ -396,7 +497,19 @@ function resultLink(value){
 }
 function drawResults(){
  rememberSession(session);
+ reuseSelection=false;
+ if(compact)adoptRoom(room,false);
  stage('results');
+ if(compact&&$('result-pass')){
+  const credits=paidCredits();
+  $('result-pass').hidden=mode!=='live';
+  $('result-credit-text').textContent=(session.jobs.length)+' of 3 try-ons used';
+  $('result-credit-count').textContent=credits?credits+' remaining · £1.99 already paid':'All 3 try-ons used';
+  $('browse-more').href=$('shop-link').href;
+  $('browse-more').textContent=credits?'Choose another product ↗':'Back to shop ↗';
+  const current=requestedProduct(),used=usedKeys();
+  $('try-more-colours').hidden=!(credits&&current&&products.some(p=>p.productId===current.productId&&!used.has(p.lookKey)));
+ }
  const root=$('results');root.replaceChildren();
  for(const job of session.jobs){
   const p=job.product;const card=el('article','result-card');const visual=el('div','result-placeholder');
@@ -430,7 +543,7 @@ async function startLoop(){
  if(loopRunning||mode!=='live')return;
  loopRunning=true;
  try{
-  while(session&&['checkout','paid'].includes(session.state)){
+  while(session&&['checkout_creating','checkout','paid'].includes(session.state)){
    await new Promise(r=>setTimeout(r,7000));if(!session||busy)continue;
    try{
     let next=(await api('session')).session;
@@ -439,16 +552,20 @@ async function startLoop(){
     if(next.state==='paid'){
      const jobs=next.jobs.filter(j=>pending.has(j.state));
      if(jobs.length&&!busy){const target=jobs.find(j=>j.state==='waiting')||jobs[0];next=(await api('advance',{jobId:target.id})).session}
-     session=next;drawResults();
+     session=next;
+     // An old generation may finish in the background. Don't interrupt
+     // someone who is selecting another item on their same paid pass.
+     if(!reuseSelection)drawResults();
+     else {drawProducts();updateVerify()}
      if(!next.jobs.some(j=>pending.has(j.state)))break;
-    }else{session=next;if(next.state!=='checkout')break}
+    }else{session=next;if(next.state==='approved'){showCheckout();break}if(!['checkout_creating','checkout'].includes(next.state))break;if(next.state==='checkout'&&$('payment-url').hidden)showCheckout()}
    }catch(e){message('global-notice',e.message+t(" Les résultats déjà obtenus restent disponibles. Réessayez avec Actualiser."," Your existing results remain available. Try Refresh."));break}
   }
  }finally{loopRunning=false}
 }
 async function reset(button){
  if(mode==='live'&&session&&!confirm(t("Supprimer les photos et la séance ? Cette action ne déclenche pas de remboursement automatique.","Delete photos and session? This does not automatically issue a refund.")))return;
- await run(button,async()=>{if(mode==='live'&&session){await api('delete',{});forgetSession()}session=null;demoPaid=false;basket.clear();selected.clear();clearPhoto();if(compact)initialiseCompactSelection();stage('select');drawProducts();scrollStudio()});
+ await run(button,async()=>{if(mode==='live'&&session){await api('delete',{});forgetSession()}session=null;reuseSelection=false;demoPaid=false;basket.clear();selected.clear();clearPhoto();if(compact){adoptRoom(room,false);initialiseCompactSelection()}stage('select');drawProducts();scrollStudio()});
 }
 if($('begin'))$('begin').onclick=scrollStudio;
 if($('search'))$('search').oninput=drawProducts;
@@ -458,18 +575,44 @@ $('choose-file').onclick=$('replace-file').onclick=()=>{if(!busy)$('photo-file')
 $('photo-file').onchange=async()=>{message('photo-msg','');try{await localPhoto($('photo-file').files[0])}catch(e){message('photo-msg',e.message||t("Format non reconnu. Essayez JPG, PNG ou WebP.","Unrecognised format. Try JPG, PNG or WebP."))}};
 for(const id of ['crop','zoom','pan-x','pan-y'])$(id).oninput=renderPhoto;
 $('consent').onchange=$('adult').onchange=updateVerify;
-$('verify-photo').onclick=()=>run($('verify-photo'),async()=>{
- if(!selected.size||!photo||!$('adult').checked||!$('consent').checked)throw new Error(t("Veuillez compléter votre sélection et votre photo.","Choose a colour, upload your photo and confirm the two statements."));
- if(mode==='demo'){showCheckout();return}
- message('photo-msg',t("Vérification en cours…","Checking your photo…"));
- const r=await api('prepare',{adult:true,consent:true,variantIds:[...selected.values()],photo:encodedPhoto()});
- if(!r.accepted){message('photo-msg',r.message);return}
- clearPhoto();acceptSession(r.session);
-},'photo-msg');
-$('pay').onclick=()=>run($('pay'),async()=>{
- if(mode==='demo'){clearPhoto();demoPaid=true;session={state:'paid',jobs:getSelected().map((product,i)=>({id:'demo-'+i,product,state:'completed',attempts:2,message:t("Rendu fictif de démonstration","Fictional demo preview")}))};drawResults();scrollStudio();return}
- const r=await api('checkout',{});session.checkoutUrl=r.checkoutUrl;session.state='checkout';showCheckout()
-});
+$('verify-photo').onclick=()=>{
+ if(busy||$('verify-photo').disabled)return;
+ const credit=usingCredit();
+ const tab=compact&&mode==='live'&&!credit?checkoutWindow():null;
+ let navigated=false;
+ return run($('verify-photo'),async()=>{
+  try{
+   if(credit){
+    if(!selected.size||selected.size>paidCredits())throw new Error('Select within your remaining try-ons.');
+    session=(await api('add-looks',{variantIds:[...selected.values()]})).session;
+    reuseSelection=false;drawResults();startLoop();scrollStudio();return;
+   }
+   if(!selected.size||!photo||!$('adult').checked||!$('consent').checked)throw new Error(t("Veuillez compléter votre sélection et votre photo.","Choose a colour, upload your photo and confirm the two statements."));
+   if(mode==='demo'){showCheckout();return}
+   message('photo-msg',t("Vérification en cours…","Checking your photo…"));
+   const r=await api('prepare',{adult:true,consent:true,variantIds:[...selected.values()],photo:encodedPhoto()});
+   if(!r.accepted){message('photo-msg',r.message);return}
+   clearPhoto();acceptSession(r.session);
+   if(compact){
+    try{navigated=await goCheckout(tab)}
+    catch(e){message('checkout-message',e.message);$('pay').hidden=false}
+   }
+  }finally{if(tab&&!navigated&&!tab.closed)tab.close()}
+ },'photo-msg');
+};
+$('pay').onclick=()=>{
+ if(busy)return;
+ const tab=compact&&mode==='live'?checkoutWindow():null;
+ let navigated=false;
+ return run($('pay'),async()=>{
+  try{
+   if(mode==='demo'){clearPhoto();demoPaid=true;session={state:'paid',jobs:getSelected().map((product,i)=>({id:'demo-'+i,product,state:'completed',attempts:2,message:t("Rendu fictif de démonstration","Fictional demo preview")}))};drawResults();scrollStudio();return}
+   navigated=await goCheckout(tab);
+  }finally{if(tab&&!navigated&&!tab.closed)tab.close()}
+ },'checkout-message');
+};
+if($('try-more-colours'))$('try-more-colours').onclick=beginCreditSelection;
+if($('view-paid-results'))$('view-paid-results').onclick=()=>{drawResults();startLoop();scrollStudio()};
 $('check-payment').onclick=()=>run($('check-payment'),async()=>{const r=await api('session');if(!r.session)throw new Error(t("Session expirée. Contactez la boutique.","Session expired. Contact the shop."));acceptSession(r.session);if(session.state!=='paid')message('checkout-message',t("Paiement pas encore confirmé. Réessayez dans quelques instants.","Payment is not yet confirmed. Try again shortly."))},'checkout-message');
 $('refresh-results').onclick=()=>run($('refresh-results'),async()=>{if(mode==='live'){const r=await api('session');if(!r.session)throw new Error(t("Session expirée.","Session expired."));acceptSession(r.session)}else if(demoPaid)drawResults()},'results-notice');
 $('reset-checkout').onclick=()=>reset($('reset-checkout'));
@@ -486,11 +629,32 @@ $('buy').onclick=()=>run($('buy'),async()=>{
   $('privacy-link').href=c.privacyUrl;
   $('support-link').href=c.supportUrl;
   $('demo-notice').hidden=mode!=='demo';
+  let prior=null;
   if(mode==='demo')products=samples;
-  else {const prior=await api('session');if(prior.session){acceptSession(prior.session)}products=(await api('catalog')).products}
+  else {
+   prior=(await api('session')).session;
+   products=(await api('catalog')).products;
+   if(compact&&requestedProduct()&&(!prior||prior.state!=='paid')){
+    const pass=await findPass();
+    // If a visitor prepared checkout in an older version, recover an
+    // actually paid pass instead of asking them to purchase again.
+    if(pass&&(!prior||pass.session.state==='paid')){
+     freshNavigation=true;adoptRoom(pass.room,false);prior=pass.session;
+    }
+   }
+   if(prior&&!compact)acceptSession(prior);
+  }
   if(compact){
    $('shop-return').href=c.shopUrl;
+   session=prior;
+   const current=requestedProduct(),wantsReuse=new URLSearchParams(location.search).get('reuse')==='1'||freshNavigation;
+   reuseSelection=!!(wantsReuse&&paidCredits(prior)&&current&&(!usedKeys(prior).has(current.lookKey)||new URLSearchParams(location.search).get('reuse')==='1'));
+   if(reuseSelection)adoptRoom(room,true);
    initialiseCompactSelection();
+   if(prior){
+    if(reuseSelection){rememberSession(prior);stage('select')}
+    else acceptSession(prior);
+   }
    if(mode==='live'){
     renderHistory();
     // One legacy lookup preserves access to sessions from before this upgrade.
