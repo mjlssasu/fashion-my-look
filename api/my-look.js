@@ -1,30 +1,39 @@
+
 import { translate } from "../lib/i18n.js";
 import { randomUUID } from "node:crypto";
-import { config,assertReady,publicConfig } from "../lib/config.js";
+import { config, assertReady, publicConfig } from "../lib/config.js";
 import { testAccess } from "../lib/test-access.js";
+
 import {
-  AppError,insist,cleanJson,safeError,token,digest,cookie,
-  UUID,validateChoice,ipBucket,numberLimit,getToken,
-  sessionRoom,MAX_LOOKS
+  AppError, insist, cleanJson, safeError, token,
+  digest, cookie, UUID, validateChoice, ipBucket,
+  numberLimit, getToken, sessionRoom, MAX_LOOKS
 } from "../lib/core.js";
+
 import {
-  catalog,paymentCart,clothesCart
+  catalog, paymentCart, clothesCart
 } from "../lib/shopify.js";
+
 import {
-  decodePhoto,privatePut,privateRead,privateDelete,downloadImage
+  decodePhoto, privatePut, privateRead,
+  privateDelete, downloadImage
 } from "../lib/media.js";
+
 import {
-  inspectPhoto,inspectResult,submit,poll
+  inspectPhoto, inspectResult, submit, poll
 } from "../lib/ai.js";
+
 import {
-  database,session,reserveDaily,viewSession,eraseSession
+  database, session, reserveDaily, viewSession,
+  eraseSession, expireJobs, reusableJob, jobMessage
 } from "../lib/db.js";
 
-const goodState="paid";
+const goodState = "paid";
 
-async function active(sql,sid){
+// ACTIVE SESSION
 
-  const [s]=await sql`
+async function active(sql, sid) {
+  const [s] = await sql`
     SELECT id FROM mylook_sessions
     WHERE id=${sid}::uuid
     AND state='paid'
@@ -34,15 +43,17 @@ async function active(sql,sid){
   return !!s;
 }
 
-async function prepare(sql,req,res,c,body){
+// PREPARE SESSION
+
+async function prepare(sql, req, res, c, body) {
 
   insist(
-    body.consent===true&&body.adult===true,
+    body.consent === true && body.adult === true,
     400,
     "Confirmez être majeure, utiliser votre propre photo et accepter le traitement des images."
   );
 
-  const old=await session(sql,req,c.brand,false);
+  const old = await session(sql, req, c.brand, false);
 
   insist(
     !old,
@@ -50,14 +61,14 @@ async function prepare(sql,req,res,c,body){
     "Une session existe déjà. Revenez à vos résultats ou effacez cette session."
   );
 
-  const selected=validateChoice(
+  const selected = validateChoice(
     body.variantIds,
     await catalog(c)
   );
 
-  const bytes=await decodePhoto(body.photo);
+  const bytes = await decodePhoto(body.photo);
 
-  const ip=ipBucket(
+  const ip = ipBucket(
     req,
     process.env.APP_SESSION_SECRET
   );
@@ -67,10 +78,7 @@ async function prepare(sql,req,res,c,body){
       sql,
       ip,
       1,
-      numberLimit(
-        process.env.MAX_PHOTO_CHECKS_PER_IP_DAY,
-        5
-      )
+      numberLimit(process.env.MAX_PHOTO_CHECKS_PER_IP_DAY, 5)
     ),
     429,
     "Trop de vérifications. Réessayez demain."
@@ -81,53 +89,42 @@ async function prepare(sql,req,res,c,body){
       sql,
       "checks-global",
       1,
-      numberLimit(
-        process.env.MAX_PHOTO_CHECKS_PER_DAY,
-        80
-      )
+      numberLimit(process.env.MAX_PHOTO_CHECKS_PER_DAY, 80)
     ),
     429,
     "Le nombre de vérifications du jour est atteint."
   );
 
-  const checked=await inspectPhoto(
-    bytes,
-    c.language
-  );
+  const checked = await inspectPhoto(bytes, c.language);
 
-  if(!checked.accepted){
-
-    return cleanJson(res,200,{
-      ok:true,
-      accepted:false,
-      message:checked.message
+  if (!checked.accepted) {
+    return cleanJson(res, 200, {
+      ok: true,
+      accepted: false,
+      message: checked.message
     });
   }
 
-  const id=randomUUID();
-  const ref=randomUUID();
-  const secret=token();
+  const id = randomUUID();
+  const ref = randomUUID();
+  const secret = token();
 
-  const key=await privatePut(
-    "mylook/"+c.brand+"/"+id+"/source.jpg",
+  const key = await privatePut(
+    "mylook/" + c.brand + "/" + id + "/source.jpg",
     bytes
   );
 
-  try{
+  try {
 
     await sql.transaction([
 
       sql`
         INSERT INTO mylook_sessions
         (
-          id,
-          brand,
-          token_hash,
-          payment_ref,
-          state,
-          photo_key,
-          photo_check
+          id, brand, token_hash, payment_ref,
+          state, photo_key, photo_check
         )
+
         VALUES
         (
           ${id}::uuid,
@@ -140,66 +137,67 @@ async function prepare(sql,req,res,c,body){
         )
       `,
 
-      ...selected.map((p,i)=>sql`
+      ...selected.map((p, i) => sql`
         INSERT INTO mylook_jobs
         (
-          id,
-          session_id,
-          sort_order,
-          product,
-          engine
+          id, session_id, sort_order, product, engine
         )
+
         VALUES
         (
           ${randomUUID()}::uuid,
           ${id}::uuid,
           ${i},
           ${JSON.stringify(p)}::jsonb,
-          ${checked.complex?"nano":"fashn"}
+          ${checked.complex ? "nano" : "fashn"}
         )
       `)
 
     ]);
 
-  }catch(e){
+  } catch (e) {
 
-    await privateDelete([key]).catch(()=>{});
+    await privateDelete([key]).catch(() => {});
     throw e;
+
   }
 
-  cookie(res,c.brand,secret,86400,req);
+  cookie(res, c.brand, secret, 86400, req);
 
-  const [s]=await sql`
+  const [s] = await sql`
     SELECT * FROM mylook_sessions
     WHERE id=${id}::uuid
   `;
 
-  return cleanJson(res,200,{
-    ...await viewSession(sql,s,req),
-    accepted:true
+  return cleanJson(res, 200, {
+    ...await viewSession(sql, s, req),
+    accepted: true
   });
 
 }
 
-async function startCheckout(sql,s,c){
+// SHOPIFY CHECKOUT
 
-  if(
-    s.state==="checkout"&&
-    s.checkout_url
-  )return s.checkout_url;
+async function startCheckout(sql, s, c) {
+
+  if (s.state === "checkout" && s.checkout_url) {
+    return s.checkout_url;
+  }
 
   insist(
-    s.state==="approved",
+    s.state === "approved",
     409,
     "Votre commande est déjà en cours ou payée."
   );
 
-  const lock=await sql`
+  const lock = await sql`
     UPDATE mylook_sessions
     SET state='checkout_creating'
+
     WHERE id=${s.id}::uuid
     AND state='approved'
     AND expires_at>now()+interval '30 minutes'
+
     RETURNING id
   `;
 
@@ -209,16 +207,15 @@ async function startCheckout(sql,s,c){
     "Une préparation de paiement est déjà en cours, ou votre session expire bientôt."
   );
 
-  try{
+  try {
 
-    const jobs=await sql`
-      SELECT id
-      FROM mylook_jobs
+    const jobs = await sql`
+      SELECT id FROM mylook_jobs
       WHERE session_id=${s.id}::uuid
     `;
 
     insist(
-      jobs.length>=1&&jobs.length<=3,
+      jobs.length >= 1 && jobs.length <= 3,
       400,
       "Choisissez jusqu’à trois vêtements."
     );
@@ -227,46 +224,40 @@ async function startCheckout(sql,s,c){
       await reserveDaily(
         sql,
         "reserved-generations",
-        2*(c.brand==="essex"?MAX_LOOKS:jobs.length),
-        numberLimit(
-          process.env.MAX_RESERVED_LOOKS_PER_DAY,
-          120
-        )
+        2 * (c.brand === "essex" ? MAX_LOOKS : jobs.length),
+        numberLimit(process.env.MAX_RESERVED_LOOKS_PER_DAY, 120)
       ),
       429,
       "Capacité du jour atteinte. Aucun paiement n’a été lancé."
     );
 
-    const url=await paymentCart(
-      c,
-      s.payment_ref
-    );
+    const url = await paymentCart(c, s.payment_ref);
 
-    const set=await sql`
+    const set = await sql`
       UPDATE mylook_sessions
-      SET
-        state='checkout',
-        checkout_url=${url},
-        photo_check=CASE
-          WHEN brand='essex'
-          THEN photo_check || '{"passCapacityReserved":true}'::jsonb
-          ELSE photo_check
-        END
+
+      SET state='checkout',
+
+          checkout_url=${url},
+
+          photo_check=CASE
+            WHEN brand='essex'
+            THEN photo_check || '{"passCapacityReserved":true}'::jsonb
+            ELSE photo_check
+          END
+
       WHERE id=${s.id}::uuid
       AND state='checkout_creating'
       AND expires_at>now()
+
       RETURNING id
     `;
 
-    insist(
-      set.length,
-      409,
-      "La session a expiré."
-    );
+    insist(set.length, 409, "La session a expiré.");
 
     return url;
 
-  }catch(e){
+  } catch (e) {
 
     await sql`
       UPDATE mylook_sessions
@@ -277,64 +268,65 @@ async function startCheckout(sql,s,c){
 
     throw e;
   }
+
 }
 
-// Discover only sessions authorized by this browser's HttpOnly cookies.
-// Room IDs and browser history alone never grant a paid fitting pass.
+// EXISTING PAID PASSES
 
-async function availablePasses(sql,req,c){
+async function availablePasses(sql, req, c) {
 
-  insist(c.brand==="essex",404,"Action inconnue.");
+  insist(c.brand === "essex", 404, "Action inconnue.");
 
-  const candidates=new Map();
+  const candidates = new Map();
 
-  const names=String(req.headers.cookie||"")
+  const names = String(req.headers.cookie || "")
     .split(";")
-    .map(x=>x.trim().split("=")[0]);
+    .map(x => x.trim().split("=")[0]);
 
-  for(const name of names){
+  for (const name of names) {
 
-    const prefix="mylook_session_essex";
+    const prefix = "mylook_session_essex";
 
-    if(
-      name!==prefix&&
-      !name.startsWith(prefix+"_")
-    )continue;
+    if (name !== prefix && !name.startsWith(prefix + "_")) {
+      continue;
+    }
 
-    const scope=name===prefix
-      ?null
-      :name.slice(prefix.length+1);
+    const scope = name === prefix
+      ? null
+      : name.slice(prefix.length + 1);
 
-    if(scope!==null&&!UUID.test(scope))continue;
+    if (scope !== null && !UUID.test(scope)) {
+      continue;
+    }
 
-    const query={...req.query};
+    const query = { ...req.query };
 
     delete query.room;
 
-    if(scope!==null)query.room=scope;
+    if (scope !== null) query.room = scope;
 
-    const scoped={
-      headers:req.headers,
+    const scoped = {
+      headers: req.headers,
       query
     };
 
-    const secret=getToken(scoped,c.brand);
+    const secret = getToken(scoped, c.brand);
 
-    if(secret){
-
-      candidates.set(
-        digest(secret),
-        {room:scope,req:scoped}
-      );
+    if (secret) {
+      candidates.set(digest(secret), {
+        room: scope,
+        req: scoped
+      });
     }
 
-    if(candidates.size>=40)break;
+    if (candidates.size >= 40) break;
   }
 
-  if(!candidates.size)return [];
+  if (!candidates.size) return [];
 
-  const rows=await sql`
+  const rows = await sql`
     SELECT * FROM mylook_sessions
+
     WHERE brand='essex'
     AND expires_at>now()
     AND photo_key IS NOT NULL
@@ -344,46 +336,53 @@ async function availablePasses(sql,req,c){
       'checkout_creating',
       'approved'
     )
+
     AND token_hash IN (
-      SELECT value FROM jsonb_array_elements_text(
+      SELECT value
+      FROM jsonb_array_elements_text(
         ${JSON.stringify([...candidates.keys()])}::jsonb
       )
     )
+
     ORDER BY created_at DESC
     LIMIT 40
   `;
 
   return await Promise.all(
-    rows.map(async s=>{
 
-      const candidate=candidates.get(s.token_hash);
+    rows.map(async s => {
 
-      const view=await viewSession(
+      const candidate = candidates.get(s.token_hash);
+
+      const view = await viewSession(
         sql,
         s,
         candidate.req
       );
 
       return {
-        room:candidate.room,
-        session:view.session
+        room: candidate.room,
+        session: view.session
       };
+
     })
+
   );
+
 }
 
-// Always consult authenticated browser passes before preparing another payment.
+// PROTECT EXISTING PAYMENT
 
-async function guardNewPayment(sql,req,c,current=null){
+async function guardNewPayment(sql, req, c, current = null) {
 
-  if(c.brand!=="essex")return;
+  if (c.brand !== "essex") return;
 
-  const passes=await availablePasses(sql,req,c);
+  const passes = await availablePasses(sql, req, c);
 
-  const active=passes.find(p=>
-    p.session.state==="paid"&&
-    p.session.hasPhoto===true&&
-    Number(p.session.creditsRemaining)>0
+  const active = passes.find(p =>
+    p.session.state === "paid" &&
+    p.session.hasPhoto === true &&
+    Number(p.session.creditsRemaining) > 0
   );
 
   insist(
@@ -392,13 +391,11 @@ async function guardNewPayment(sql,req,c,current=null){
     "You already have remaining try-ons. Return to your fitting room and use your paid pass."
   );
 
-  const scope=sessionRoom(req,c.brand);
+  const scope = sessionRoom(req, c.brand);
 
-  const awaiting=passes.find(p=>
-    ["checkout","checkout_creating"].includes(
-      p.session.state
-    )&&
-    (!current||p.room!==scope)
+  const awaiting = passes.find(p =>
+    ["checkout", "checkout_creating"].includes(p.session.state) &&
+    (!current || p.room !== scope)
   );
 
   insist(
@@ -406,99 +403,113 @@ async function guardNewPayment(sql,req,c,current=null){
     409,
     "A previous payment is awaiting confirmation. Check your payment before purchasing another pass."
   );
+
 }
 
-// A paid pass owns three database job slots.
-// Never trust a credit count supplied by the browser.
-// Each job retains its own private source photo.
+// ADD LOOKS AND REUSE FAILED CREDITS
 
-async function addLooks(sql,s,c,body,req){
+async function addLooks(sql, s, c, body, req) {
 
   insist(
-    c.brand==="essex"&&
-    s.state==="paid"&&
-    s.paid_order_id&&
+    c.brand === "essex" &&
+    s.state === "paid" &&
+    s.paid_order_id &&
     s.photo_key,
     403,
     "An active paid My Look pass is required."
   );
 
-  const actionId=body.repeat===true
-    ?String(body.requestId||"")
-    :null;
+  const actionId = body.repeat === true
+    ? String(body.requestId || "")
+    : null;
 
   insist(
-    actionId===null||UUID.test(actionId),
+    actionId === null || UUID.test(actionId),
     400,
     "Invalid try-on request."
   );
 
-  const existing=await sql`
-    SELECT id,sort_order,product
+  await expireJobs(sql, s);
+
+  const existing = await sql`
+    SELECT id,sort_order,product,state,result_key
     FROM mylook_jobs
     WHERE session_id=${s.id}::uuid
     ORDER BY sort_order
   `;
 
-  if(actionId&&existing.some(j=>j.id===actionId)){
-    return {accepted:true};
+  if (actionId && existing.some(j => j.id === actionId)) {
+    return { accepted: true };
   }
 
-  const chosen=validateChoice(
+  const chosen = validateChoice(
     body.variantIds,
     await catalog(c)
   );
 
-  const used=new Set(
-    existing.map(j=>j.product.lookKey)
+  const used = new Set(
+    existing
+      .filter(j => !reusableJob(j))
+      .map(j => j.product.lookKey)
   );
 
-  const fresh=actionId
-    ?chosen
-    :chosen.filter(p=>!used.has(p.lookKey));
+  const fresh = actionId
+    ? chosen
+    : chosen.filter(p => !used.has(p.lookKey));
 
-  if(!fresh.length)return {accepted:true};
+  if (!fresh.length) return { accepted: true };
 
-  const next=existing.length
-    ?Math.max(...existing.map(j=>j.sort_order))+1
-    :0;
+  const bySlot = new Map(
+    existing.map(j => [Number(j.sort_order), j])
+  );
+
+  const free = Array.from(
+    { length: MAX_LOOKS },
+    (_, i) => ({
+      sort_order: i,
+      old: bySlot.get(i)
+    })
+  ).filter(slot => !slot.old || reusableJob(slot.old));
 
   insist(
-    next+fresh.length<=MAX_LOOKS,
+    fresh.length <= free.length,
     409,
     "You have no remaining try-ons for this selection."
   );
 
-  const replacement=body.photo!==undefined;
+  const selectedSlots = free.slice(0, fresh.length);
 
-  let bytes=null;
-  let checked=null;
-  let newKey=null;
+  const recycled = selectedSlots.filter(
+    slot => slot.old
+  ).length;
 
-  if(replacement){
+  const replacement = body.photo !== undefined;
+
+  let bytes = null;
+  let checked = null;
+  let newKey = null;
+
+  if (replacement) {
 
     insist(
-      body.adult===true&&body.consent===true,
+      body.adult === true && body.consent === true,
       400,
       "Confirm that you are 18 or over, using your own photo and consent to AI processing."
     );
 
-    const ip=ipBucket(
+    const ip = ipBucket(
       req,
       process.env.APP_SESSION_SECRET
     );
 
-    bytes=await decodePhoto(body.photo);
+    bytes = await decodePhoto(body.photo);
 
     insist(
       await reserveDaily(
         sql,
         ip,
         1,
-        numberLimit(
-          process.env.MAX_PHOTO_CHECKS_PER_IP_DAY,
-          5
-        )
+        numberLimit(process.env.MAX_PHOTO_CHECKS_PER_IP_DAY, 5)
       ),
       429,
       "Too many photo checks. You can still use your saved photo."
@@ -509,70 +520,75 @@ async function addLooks(sql,s,c,body,req){
         sql,
         "checks-global",
         1,
-        numberLimit(
-          process.env.MAX_PHOTO_CHECKS_PER_DAY,
-          80
-        )
+        numberLimit(process.env.MAX_PHOTO_CHECKS_PER_DAY, 80)
       ),
       429,
       "Photo checking capacity reached. You can still use your saved photo."
     );
 
-    checked=await inspectPhoto(
-      bytes,
-      c.language
-    );
+    checked = await inspectPhoto(bytes, c.language);
 
-    if(!checked.accepted){
-
+    if (!checked.accepted) {
       return {
-        accepted:false,
-        message:checked.message
+        accepted: false,
+        message: checked.message
       };
     }
 
-    checked={
+    checked = {
       ...checked,
       passCapacityReserved:
-        s.photo_check?.passCapacityReserved===true
+        s.photo_check?.passCapacityReserved === true
     };
   }
 
-  if(s.photo_check?.passCapacityReserved!==true){
+  const extra = s.photo_check?.passCapacityReserved === true
+    ? 2 * recycled
+    : 2 * fresh.length;
+
+  if (extra > 0) {
 
     insist(
       await reserveDaily(
         sql,
         "reserved-generations",
-        2*fresh.length,
-        numberLimit(
-          process.env.MAX_RESERVED_LOOKS_PER_DAY,
-          120
-        )
+        extra,
+        numberLimit(process.env.MAX_RESERVED_LOOKS_PER_DAY, 120)
       ),
       429,
       "Today's try-on capacity is reached. Your unused credits have not been spent; please contact the shop."
     );
+
   }
 
-  const jobs=fresh.map((p,i)=>({
-    id:i===0&&actionId?actionId:randomUUID(),
-    sort_order:next+i,
-    product:p
+  const jobs = fresh.map((p, i) => ({
+
+    id: i === 0 && actionId
+      ? actionId
+      : randomUUID(),
+
+    sort_order: selectedSlots[i].sort_order,
+
+    expected_id: selectedSlots[i].old?.id || null,
+
+    product: p
+
   }));
 
-  if(replacement){
+  if (replacement) {
 
-    newKey=await privatePut(
-      "mylook/"+c.brand+"/"+s.id+
-      "/source-"+randomUUID()+".jpg",
+    newKey = await privatePut(
+      "mylook/" + c.brand + "/" + s.id +
+      "/source-" + randomUUID() + ".jpg",
       bytes
     );
+
   }
 
-  try{
+  try {
 
-    const added=await sql`
+    const added = await sql`
+
       WITH current_session AS (
 
         UPDATE mylook_sessions
@@ -583,7 +599,7 @@ async function addLooks(sql,s,c,body,req){
         ),
 
         photo_check=COALESCE(
-          ${checked?JSON.stringify(checked):null}::jsonb,
+          ${checked ? JSON.stringify(checked) : null}::jsonb,
           photo_check
         )
 
@@ -610,62 +626,150 @@ async function addLooks(sql,s,c,body,req){
         WHERE j.session_id=${s.id}::uuid
         AND ${newKey}::text IS NOT NULL
         AND NOT (j.product ? '_sourcePhotoKey')
+
+        AND j.sort_order NOT IN (
+
+          SELECT slot.sort_order
+
+          FROM jsonb_to_recordset(
+            ${JSON.stringify(jobs)}::jsonb
+          ) AS slot(sort_order int)
+
+        )
+
         AND EXISTS(
           SELECT 1 FROM current_session
         )
 
         RETURNING j.id
 
-      )
+      ), allocated AS (
 
-      INSERT INTO mylook_jobs(
-        id,
-        session_id,
-        sort_order,
-        product,
-        engine
+        INSERT INTO mylook_jobs(
+          id,
+          session_id,
+          sort_order,
+          product,
+          engine,
+          state,
+          attempts
+        )
+
+        SELECT
+
+          j.id::uuid,
+
+          s.id,
+
+          j.sort_order,
+
+          j.product || jsonb_build_object(
+            '_sourcePhotoKey',
+            s.photo_key
+          ),
+
+          CASE
+            WHEN s.photo_check->>'complex'='true'
+            THEN 'nano'
+            ELSE 'fashn'
+          END,
+
+          'waiting',
+
+          0
+
+        FROM current_session s
+
+        CROSS JOIN jsonb_to_recordset(
+          ${JSON.stringify(jobs)}::jsonb
+        ) AS j(
+          id text,
+          sort_order int,
+          product jsonb
+        )
+
+        WHERE true
+
+        ON CONFLICT (session_id,sort_order)
+
+        DO UPDATE SET
+
+          id=EXCLUDED.id,
+
+          product=EXCLUDED.product,
+
+          engine=EXCLUDED.engine,
+
+          state='waiting',
+
+          attempts=0,
+
+          provider_id=NULL,
+
+          result_key=NULL,
+
+          message=NULL,
+
+          generation_started_at=NULL,
+
+          claim_token=NULL,
+
+          updated_at=now()
+
+        WHERE mylook_jobs.state='failed'
+        AND mylook_jobs.result_key IS NULL
+
+        AND mylook_jobs.id::text=(
+
+          SELECT slot.expected_id
+
+          FROM jsonb_to_recordset(
+            ${JSON.stringify(jobs)}::jsonb
+          ) AS slot(
+            sort_order int,
+            expected_id text
+          )
+
+          WHERE slot.sort_order=EXCLUDED.sort_order
+
+        )
+
+        RETURNING id
+
       )
 
       SELECT
-        j.id::uuid,
-        s.id,
-        j.sort_order,
-        j.product || jsonb_build_object(
-          '_sourcePhotoKey',
-          s.photo_key
-        ),
-        CASE
-          WHEN s.photo_check->>'complex'='true'
-          THEN 'nano'
-          ELSE 'fashn'
-        END
 
-      FROM current_session s
+        count(*)::int AS count,
 
-      CROSS JOIN jsonb_to_recordset(
-        ${JSON.stringify(jobs)}::jsonb
-      ) AS j(
-        id text,
-        sort_order int,
-        product jsonb
-      )
+        1 / CASE
 
-      RETURNING id
+          WHEN count(*)=${jobs.length}
+
+          THEN 1
+
+          ELSE 0
+
+        END AS all_written
+
+      FROM allocated
+
     `;
 
     insist(
-      added.length===jobs.length,
+      Number(added[0]?.count) === jobs.length,
       409,
       "Your session changed in another tab. Refresh and try again."
     );
 
-  }catch(e){
+  } catch (e) {
 
-    if(newKey){
+    if (newKey) {
 
-      try{
+      try {
 
-        const [linked]=await sql`
+        const [linked] = await sql`
+
           SELECT id
           FROM mylook_sessions
           WHERE id=${s.id}::uuid
@@ -679,485 +783,934 @@ async function addLooks(sql,s,c,body,req){
           AND product->>'_sourcePhotoKey'=${newKey}
 
           LIMIT 1
+
         `;
 
-        if(!linked)await privateDelete([newKey]);
+        if (!linked) await privateDelete([newKey]);
 
-      }catch{}
+      } catch {}
+
     }
 
-    if(e?.code==="23505"||e instanceof AppError){
+    if (
+      ["23505", "22012"].includes(e?.code) ||
+      e instanceof AppError
+    ) {
 
-      if(actionId){
+      if (actionId) {
 
-        const [replay]=await sql`
-          SELECT id
-          FROM mylook_jobs
+        const [replay] = await sql`
+          SELECT id FROM mylook_jobs
           WHERE id=${actionId}::uuid
           AND session_id=${s.id}::uuid
         `;
 
-        if(replay)return {accepted:true};
+        if (replay) return { accepted: true };
+
       }
 
       throw new AppError(
         409,
         "Your try-ons changed in another tab. Refresh and try again."
       );
+
     }
 
     throw e;
+
   }
 
-  return {accepted:true};
+  const retiredKeys = new Set(
+    selectedSlots
+      .map(x => x.old?.product?._sourcePhotoKey)
+      .filter(Boolean)
+  );
+
+  if (newKey) retiredKeys.add(s.photo_key);
+
+  for (const key of retiredKeys) {
+
+    try {
+
+      const [linked] = await sql`
+
+        SELECT id
+        FROM mylook_sessions
+        WHERE id=${s.id}::uuid
+        AND photo_key=${key}
+
+        UNION ALL
+
+        SELECT session_id AS id
+        FROM mylook_jobs
+        WHERE session_id=${s.id}::uuid
+        AND product->>'_sourcePhotoKey'=${key}
+
+        LIMIT 1
+
+      `;
+
+      if (!linked) await privateDelete([key]);
+
+    } catch (e) {
+
+      console.warn("[MYLOOK OLD SOURCE CLEANUP]", {
+        errorType: e?.name
+      });
+
+    }
+
+  }
+
+  return { accepted: true };
+
 }
 
-async function advance(sql,s,id){
+// FINISH FAILED GENERATION
+
+async function finishJobFailure(
+  sql,
+  s,
+  claim,
+  expectedState,
+  message,
+  uncertain = false
+) {
+
+  await sql`
+
+    UPDATE mylook_jobs
+
+    SET state=CASE
+
+      WHEN result_key IS NOT NULL
+
+      THEN 'completed'
+
+      WHEN ${uncertain}::boolean
+
+      THEN 'unknown'
+
+      ELSE 'failed'
+
+    END,
+
+    message=CASE
+
+      WHEN result_key IS NOT NULL
+
+      THEN ${jobMessage(
+        s.brand,
+        "La reprise a échoué. Votre aperçu précédent est conservé.",
+        "The new render failed. Your previous preview is kept."
+      )}
+
+      ELSE ${message}
+
+    END,
+
+    provider_id=NULL,
+
+    claim_token=NULL,
+
+    updated_at=now()
+
+    WHERE id=${claim.id}::uuid
+
+    AND session_id=${s.id}::uuid
+
+    AND state=${expectedState}
+
+    AND claim_token=${claim.claim_token}::uuid
+
+  `;
+
+}
+
+// RELEASE POLLING LOCK
+
+async function releaseCheck(sql, s, claim) {
+
+  await sql`
+
+    UPDATE mylook_jobs
+
+    SET state='queued',
+
+        claim_token=NULL,
+
+        updated_at=now()
+
+    WHERE id=${claim.id}::uuid
+
+    AND session_id=${s.id}::uuid
+
+    AND state='checking'
+
+    AND claim_token=${claim.claim_token}::uuid
+
+  `;
+
+  await expireJobs(sql, s);
+
+}
+
+// GENERATION WORKFLOW
+
+async function advance(sql, s, id) {
 
   insist(
-    s.state===goodState,
+    s.state === goodState,
     403,
     "Le paiement Shopify doit être confirmé."
   );
 
-  insist(
-    UUID.test(id),
-    400,
-    "Look invalide."
-  );
+  insist(UUID.test(id), 400, "Look invalide.");
 
-  let [job]=await sql`
+  await expireJobs(sql, s);
+
+  const [job] = await sql`
+
     SELECT *
     FROM mylook_jobs
+
     WHERE id=${id}::uuid
+
     AND session_id=${s.id}::uuid
+
   `;
 
-  insist(
-    job,
-    404,
-    "Look introuvable."
+  if (!job) return;
+
+  const failure = jobMessage(
+    s.brand,
+    "Le rendu n’a pas abouti. Choisissez un autre essayage.",
+    "This try-on could not be generated. Choose another try-on."
   );
 
-  if(job.state==="submitting"){
+  const photoError = jobMessage(
+    s.brand,
+    "Photo ou vêtement indisponible. Choisissez un autre essayage.",
+    "Photo or garment unavailable. Choose another try-on."
+  );
+
+  const uncertain = jobMessage(
+    s.brand,
+    "Envoi non confirmé. Contactez la boutique avant de réessayer.",
+    "Submission could not be confirmed. Contact the shop before trying again."
+  );
+
+  if (job.state === "submitting") return;
+
+  if (job.state === "checking") {
 
     await sql`
+
       UPDATE mylook_jobs
-      SET
-        state='unknown',
-        message='Génération à vérifier. Contactez la boutique.',
-        updated_at=now()
-      WHERE id=${id}::uuid
-      AND state='submitting'
-      AND updated_at<now()-interval '3 minutes'
-    `;
 
-    return;
-  }
+      SET state='queued',
 
-  if(job.state==="checking"){
+          claim_token=NULL,
 
-    await sql`
-      UPDATE mylook_jobs
-      SET
-        state='queued',
-        updated_at=now()
-      WHERE id=${id}::uuid
-      AND state='checking'
-      AND updated_at<now()-interval '3 minutes'
-    `;
-
-    return;
-  }
-
-  if(job.state==="waiting"){
-
-    const [claimed]=await sql`
-      UPDATE mylook_jobs
-      SET
-        state='submitting',
-        attempts=attempts+1,
-        updated_at=now(),
-        provider_id=NULL,
-        message=NULL
+          updated_at=now()
 
       WHERE id=${id}::uuid
+
       AND session_id=${s.id}::uuid
-      AND state='waiting'
-      AND attempts<2
 
-      AND EXISTS(
-        SELECT 1
-        FROM mylook_sessions
-        WHERE id=${s.id}::uuid
-        AND state='paid'
-        AND expires_at>now()
-      )
+      AND state='checking'
 
-      RETURNING *
+      AND updated_at<now()-interval '90 seconds'
+
+      AND generation_started_at>now()-interval '5 minutes'
+
     `;
 
-    if(!claimed)return;
+    return;
 
-    let photo,garment;
+  }
 
-    try{
+  // SUBMIT NEW GENERATION
 
-      photo=await privateRead(
-        claimed.product._sourcePhotoKey||s.photo_key
-      );
+  if (job.state === "waiting") {
 
-      garment=await downloadImage(
-        claimed.product.image,
-        "shopify"
-      );
-
-    }catch{
+    if (Number(job.attempts) >= 2) {
 
       await sql`
+
         UPDATE mylook_jobs
-        SET
-          state='failed',
-          message='Photo ou vêtement indisponible. Contactez-nous.',
-          updated_at=now()
+
+        SET state=CASE
+
+          WHEN result_key IS NOT NULL
+
+          THEN 'completed'
+
+          ELSE 'failed'
+
+        END,
+
+        message=${failure},
+
+        claim_token=NULL,
+
+        updated_at=now()
+
         WHERE id=${id}::uuid
-        AND state='submitting'
+
+        AND session_id=${s.id}::uuid
+
+        AND state='waiting'
+
       `;
 
       return;
+
     }
 
-    if(!await active(sql,s.id))return;
+    const claimToken = randomUUID();
 
-    try{
+    const [claim] = await sql`
 
-      const requestId=await submit(
-        claimed.engine,
+      UPDATE mylook_jobs
+
+      SET state='submitting',
+
+          attempts=attempts+1,
+
+          generation_started_at=COALESCE(
+            generation_started_at,
+            now()
+          ),
+
+          claim_token=${claimToken}::uuid,
+
+          updated_at=now(),
+
+          provider_id=NULL,
+
+          message=NULL
+
+      WHERE id=${id}::uuid
+
+      AND session_id=${s.id}::uuid
+
+      AND state='waiting'
+
+      AND attempts<2
+
+      AND (
+
+        generation_started_at IS NULL
+
+        OR generation_started_at>now()-interval '5 minutes'
+
+      )
+
+      AND EXISTS(
+
+        SELECT 1 FROM mylook_sessions
+
+        WHERE id=${s.id}::uuid
+
+        AND state='paid'
+
+        AND expires_at>now()
+
+      )
+
+      RETURNING *
+
+    `;
+
+    if (!claim) return;
+
+    let photo;
+    let garment;
+
+    try {
+
+      photo = await privateRead(
+        claim.product._sourcePhotoKey || s.photo_key
+      );
+
+      garment = await downloadImage(
+        claim.product.image,
+        "shopify"
+      );
+
+    } catch (e) {
+
+      console.warn("[MYLOOK INPUT ERROR]", {
+        jobId: id,
+        errorType: e?.name,
+        status: e?.status
+      });
+
+      await finishJobFailure(
+        sql,
+        s,
+        claim,
+        "submitting",
+        photoError
+      );
+
+      return;
+
+    }
+
+    if (!await active(sql, s.id)) return;
+
+    const [liveClaim] = await sql`
+
+      SELECT id FROM mylook_jobs
+
+      WHERE id=${id}::uuid
+
+      AND session_id=${s.id}::uuid
+
+      AND state='submitting'
+
+      AND claim_token=${claimToken}::uuid
+
+      AND generation_started_at>now()-interval '5 minutes'
+
+    `;
+
+    if (!liveClaim) return;
+
+    let requestId;
+
+    try {
+
+      requestId = await submit(
+        claim.engine,
         photo,
         garment
       );
 
-      await sql`
-        UPDATE mylook_jobs
-        SET
-          state='queued',
-          provider_id=${requestId},
-          updated_at=now()
-        WHERE id=${id}::uuid
-        AND state='submitting'
-      `;
+    } catch (e) {
 
-    }catch(e){
+      console.error("[MYLOOK SUBMIT ERROR]", {
+        jobId: id,
+        engine: claim.engine,
+        code: Number(e?.status || 0),
+        confirmed: !!e?.confirmed,
+        errorType: e?.name
+      });
 
-      const state=e.confirmed
-        ?"failed"
-        :"unknown";
+      await finishJobFailure(
+        sql,
+        s,
+        claim,
+        "submitting",
+        e?.confirmed ? failure : uncertain,
+        !e?.confirmed
+      );
 
-      await sql`
-        UPDATE mylook_jobs
-        SET
-          state=${state},
-          message='Génération à vérifier. Contactez la boutique.',
-          updated_at=now()
-        WHERE id=${id}::uuid
-        AND state='submitting'
-      `;
+      return;
+
     }
 
+    await sql`
+
+      UPDATE mylook_jobs
+
+      SET state='queued',
+
+          provider_id=${requestId},
+
+          claim_token=NULL,
+
+          updated_at=now()
+
+      WHERE id=${id}::uuid
+
+      AND session_id=${s.id}::uuid
+
+      AND state='submitting'
+
+      AND claim_token=${claimToken}::uuid
+
+    `;
+
     return;
+
   }
 
-  if(
-    job.state!=="queued"||
-    !job.provider_id
-  )return;
+  // CHECK EXISTING GENERATION
 
-  const [claim]=await sql`
-    UPDATE mylook_jobs
-    SET
-      state='checking',
+  if (job.state !== "queued") return;
+
+  if (!job.provider_id) {
+
+    await sql`
+
+      UPDATE mylook_jobs
+
+      SET state=CASE
+
+        WHEN result_key IS NOT NULL
+        THEN 'completed'
+
+        ELSE 'unknown'
+
+      END,
+
+      message=${uncertain},
+
+      claim_token=NULL,
+
       updated_at=now()
+
+      WHERE id=${id}::uuid
+
+      AND session_id=${s.id}::uuid
+
+      AND state='queued'
+
+      AND provider_id IS NULL
+
+    `;
+
+    return;
+
+  }
+
+  const claimToken = randomUUID();
+
+  const [claim] = await sql`
+
+    UPDATE mylook_jobs
+
+    SET state='checking',
+
+        claim_token=${claimToken}::uuid,
+
+        updated_at=now(),
+
+        generation_started_at=COALESCE(
+          generation_started_at,
+          now()
+        )
+
     WHERE id=${id}::uuid
+
+    AND session_id=${s.id}::uuid
+
     AND state='queued'
+
+    AND (
+
+      generation_started_at IS NULL
+
+      OR generation_started_at>now()-interval '5 minutes'
+
+    )
+
+    AND EXISTS(
+
+      SELECT 1 FROM mylook_sessions
+
+      WHERE id=${s.id}::uuid
+
+      AND state='paid'
+
+      AND expires_at>now()
+
+    )
+
     RETURNING *
+
   `;
 
-  if(!claim)return;
+  if (!claim) return;
 
-  let saved=null;
+  let saved = null;
+  let stage = "poll";
 
-  try{
+  try {
 
-    const p=await poll(
+    const p = await poll(
       claim.engine,
       claim.provider_id
     );
 
-    if(p.waiting){
+    if (p.waiting) {
 
-      await sql`
-        UPDATE mylook_jobs
-        SET
-          state='queued',
-          updated_at=now()
-        WHERE id=${id}::uuid
-        AND state='checking'
-      `;
+      await releaseCheck(sql, s, claim);
 
       return;
+
     }
 
-    if(p.failed){
+    if (p.failed || !p.url) {
 
-      await sql`
-        UPDATE mylook_jobs
-        SET
-          state='failed',
-          message='Le rendu n’a pas abouti. Contactez la boutique.',
-          updated_at=now()
-        WHERE id=${id}::uuid
-        AND state='checking'
-      `;
+      console.warn("[MYLOOK PROVIDER FAILED]", {
+        jobId: id,
+        engine: claim.engine,
+        code: p.code || 0
+      });
+
+      await finishJobFailure(
+        sql,
+        s,
+        claim,
+        "checking",
+        failure
+      );
 
       return;
+
     }
 
-    const result=await downloadImage(
+    stage = "download";
+
+    const result = await downloadImage(
       p.url,
       "fal"
     );
 
-    if(!await active(sql,s.id))return;
+    if (!await active(sql, s.id)) return;
 
-    const photo=await privateRead(
-      claim.product._sourcePhotoKey||s.photo_key
-    );
-
-    const garment=await downloadImage(
-      claim.product.image,
-      "shopify"
-    );
+    stage = "quality";
 
     let qc;
 
-    try{
+    try {
 
-      qc=await inspectResult(
+      const photo = await privateRead(
+        claim.product._sourcePhotoKey || s.photo_key
+      );
+
+      const garment = await downloadImage(
+        claim.product.image,
+        "shopify"
+      );
+
+      qc = await inspectResult(
         photo,
         garment,
         result,
-        s.brand==="essex"?"en":"fr"
+        s.brand === "essex" ? "en" : "fr"
       );
 
-    }catch{
+    } catch (e) {
 
-      qc={
-        accepted:true,
-        unverified:true
+      console.warn("[MYLOOK QUALITY CHECK]", {
+        jobId: id,
+        errorType: e?.name
+      });
+
+      qc = {
+        accepted: true,
+        unverified: true
       };
+
     }
 
-    if(
-      !qc.accepted&&
-      claim.attempts<2
-    ){
+    if (!qc.accepted && Number(claim.attempts) < 2) {
 
-      const alternate=claim.engine==="nano"
-        ?"fashn"
-        :"nano";
+      const alternate = claim.engine === "nano"
+        ? "fashn"
+        : "nano";
 
       await sql`
+
         UPDATE mylook_jobs
-        SET
-          state='waiting',
-          engine=${alternate},
-          provider_id=NULL,
-          message='Nous améliorons automatiquement le rendu.',
-          updated_at=now()
+
+        SET state='waiting',
+
+            engine=${alternate},
+
+            provider_id=NULL,
+
+            claim_token=NULL,
+
+            updated_at=now(),
+
+            message=${jobMessage(
+              s.brand,
+              "Nous améliorons automatiquement le rendu.",
+              "We are improving your preview."
+            )}
+
         WHERE id=${id}::uuid
+
+        AND session_id=${s.id}::uuid
+
         AND state='checking'
+
+        AND claim_token=${claimToken}::uuid
+
+        AND generation_started_at>now()-interval '5 minutes'
+
       `;
 
+      await expireJobs(sql, s);
+
       return;
+
     }
 
-    if(!await active(sql,s.id))return;
+    if (!await active(sql, s.id)) return;
 
-    saved=await privatePut(
+    // SAVE PRIVATE RESULT
 
-      "mylook/"+
-      s.brand+
-      "/"+
-      s.id+
-      "/result-"+
-      id+
-      "-"+
-      claim.attempts+
-      ".jpg",
+    stage = "save";
+
+    saved = await privatePut(
+
+      "mylook/" +
+
+      s.brand + "/" +
+
+      s.id + "/result-" +
+
+      id + "-" +
+
+      claim.attempts + "-" +
+
+      claimToken + ".jpg",
 
       result
+
     );
 
-    const final=await sql`
+    stage = "verify-blob";
+
+    await privateRead(saved);
+
+    stage = "complete";
+
+    const message = qc.unverified
+
+      ? jobMessage(
+          s.brand,
+          "Aperçu prêt ; contrôle automatique indisponible.",
+          "Virtual preview ready; automatic quality check unavailable."
+        )
+
+      : qc.accepted
+
+      ? jobMessage(
+          s.brand,
+          "Aperçu virtuel prêt.",
+          "Virtual preview ready."
+        )
+
+      : jobMessage(
+          s.brand,
+          "Le rendu peut présenter des différences.",
+          "The preview may contain differences."
+        );
+
+    const final = await sql`
+
       UPDATE mylook_jobs
-      SET
-        state='completed',
-        result_key=${saved},
-        message=${
-          qc.unverified
-          ?"Aperçu prêt ; contrôle automatique indisponible."
-          :qc.accepted
-          ?"Aperçu virtuel prêt."
-          :"Le rendu peut présenter des différences. Contactez-nous si nécessaire."
-        },
-        updated_at=now()
+
+      SET state='completed',
+
+          result_key=${saved},
+
+          message=${message},
+
+          claim_token=NULL,
+
+          updated_at=now()
 
       WHERE id=${id}::uuid
+
+      AND session_id=${s.id}::uuid
+
       AND state='checking'
 
+      AND claim_token=${claimToken}::uuid
+
+      AND generation_started_at>now()-interval '5 minutes'
+
       AND EXISTS(
-        SELECT 1
-        FROM mylook_sessions
+
+        SELECT 1 FROM mylook_sessions
+
         WHERE id=${s.id}::uuid
+
         AND state='paid'
+
         AND expires_at>now()
+
       )
 
       RETURNING id
+
     `;
 
-    if(!final.length){
+    if (!final.length) {
 
-      await privateDelete([saved]);
+      await privateDelete([saved]).catch(() => {});
+
+      await expireJobs(sql, s);
 
       return;
+
     }
 
-    if(
-      claim.result_key&&
-      claim.result_key!==saved
-    ){
+    console.log("[MYLOOK RESULT SAVED]", {
+      jobId: id,
+      engine: claim.engine
+    });
+
+    if (claim.result_key && claim.result_key !== saved) {
 
       await privateDelete(
         [claim.result_key]
-      ).catch(()=>{});
+      ).catch(() => {});
+
     }
 
-  }catch(e){
+  } catch (e) {
 
-    if(saved){
+    console.error("[MYLOOK ADVANCE ERROR]", {
 
-      await privateDelete(
-        [saved]
-      ).catch(()=>{});
+      jobId: id,
+
+      engine: claim.engine,
+
+      stage,
+
+      code: Number(
+        e?.status ||
+        e?.statusCode ||
+        0
+      ),
+
+      errorType: e?.name
+
+    });
+
+    if (saved) {
+
+      try {
+
+        const [linked] = await sql`
+
+          SELECT id FROM mylook_jobs
+
+          WHERE id=${id}::uuid
+
+          AND result_key=${saved}
+
+        `;
+
+        if (!linked) await privateDelete([saved]);
+
+      } catch {}
+
     }
 
-    await sql`
-      UPDATE mylook_jobs
-      SET
-        state='queued',
-        updated_at=now()
-      WHERE id=${id}::uuid
-      AND state='checking'
-    `;
+    await releaseCheck(sql, s, claim);
+
   }
+
 }
 
-export default async function handler(req,res){
+// API HANDLER
 
-  res.setHeader(
-    "Cache-Control",
-    "no-store"
-  );
+export default async function handler(req, res) {
+
+  res.setHeader("Cache-Control", "no-store");
 
   let c;
 
-  const op=String(
-    req.query?.op||"config"
+  const op = String(
+    req.query?.op || "config"
   );
 
-  try{
+  try {
 
-    c=config(req.query?.brand);
+    c = config(req.query?.brand);
 
-    // Private Essex Couture test protection.
+    if (!testAccess(req, res, c, op)) return;
 
-    if(!testAccess(req,res,c,op))return;
+    if (req.method === "GET" && op === "config") {
 
-    if(
-      req.method==="GET"&&
-      op==="config"
-    ){
-
-      if(c.live)assertReady(c);
+      if (c.live) assertReady(c);
 
       return cleanJson(
         res,
         200,
         publicConfig(c)
       );
+
     }
 
     assertReady(c);
 
-    if(
-      req.method==="GET"&&
-      op==="catalog"
-    ){
+    if (req.method === "GET" && op === "catalog") {
 
-      return cleanJson(res,200,{
-        ok:true,
-        products:await catalog(
-          c,
-          {includeSoldOut:c.brand==="essex"}
-        )
+      return cleanJson(res, 200, {
+
+        ok: true,
+
+        products: await catalog(c, {
+          includeSoldOut: c.brand === "essex"
+        })
+
       });
+
     }
 
-    const sql=await database();
+    const sql = await database();
 
-    if(req.method==="GET"){
+    // GET REQUESTS
 
-      if(op==="passes"){
+    if (req.method === "GET") {
 
-        return cleanJson(res,200,{
-          ok:true,
-          passes:await availablePasses(sql,req,c)
+      if (op === "passes") {
+
+        return cleanJson(res, 200, {
+
+          ok: true,
+
+          passes: await availablePasses(sql, req, c)
+
         });
+
       }
 
-      const s=await session(
+      const s = await session(
         sql,
         req,
         c.brand,
-        op!=="session"
+        op !== "session"
       );
 
-      if(op==="session"){
+      if (op === "session") {
 
         return cleanJson(
           res,
           200,
           s
-          ?await viewSession(sql,s,req)
-          :{ok:true,session:null}
+            ? await viewSession(sql, s, req)
+            : { ok: true, session: null }
         );
+
       }
 
-      if(op==="source"){
+      // SOURCE PHOTO
+
+      if (op === "source") {
 
         insist(
-          c.brand==="essex"&&
-          s.state==="paid"&&
-          s.paid_order_id&&
+          c.brand === "essex" &&
+          s.state === "paid" &&
+          s.paid_order_id &&
           s.photo_key,
           403,
           "Image indisponible."
         );
 
-        const bytes=await privateRead(
-          s.photo_key
-        );
+        const bytes = await privateRead(s.photo_key);
 
         res.setHeader(
           "Content-Type",
@@ -1175,34 +1728,79 @@ export default async function handler(req,res){
         );
 
         return res.status(200).send(bytes);
+
       }
 
-      if(op==="result"){
+      // GENERATED RESULT
+
+      if (op === "result") {
 
         insist(
-          s.state==="paid"&&
-          UUID.test(String(req.query.id||"")),
+          s.state === "paid" &&
+          UUID.test(String(req.query.id || "")),
           403,
           "Image indisponible."
         );
 
-        const [j]=await sql`
-          SELECT result_key
-          FROM mylook_jobs
+        const [j] = await sql`
+
+          SELECT result_key FROM mylook_jobs
+
           WHERE id=${req.query.id}::uuid
+
           AND session_id=${s.id}::uuid
+
           AND result_key IS NOT NULL
+
         `;
 
-        insist(
-          j,
-          404,
-          "Image indisponible."
-        );
+        insist(j, 404, "Image indisponible.");
 
-        const bytes=await privateRead(
-          j.result_key
-        );
+        let bytes;
+
+        try {
+
+          bytes = await privateRead(j.result_key);
+
+        } catch (e) {
+
+          if (e instanceof AppError && e.status === 410) {
+
+            await sql`
+
+              UPDATE mylook_jobs
+
+              SET state='failed',
+
+                  result_key=NULL,
+
+                  provider_id=NULL,
+
+                  claim_token=NULL,
+
+                  updated_at=now(),
+
+                  message=${jobMessage(
+                    s.brand,
+                    "Aperçu indisponible. Choisissez un autre essayage.",
+                    "Preview unavailable. Choose another try-on."
+                  )}
+
+              WHERE id=${req.query.id}::uuid
+
+              AND session_id=${s.id}::uuid
+
+              AND state='completed'
+
+              AND result_key=${j.result_key}
+
+            `;
+
+          }
+
+          throw e;
+
+        }
 
         res.setHeader(
           "Content-Type",
@@ -1220,37 +1818,37 @@ export default async function handler(req,res){
         );
 
         return res.status(200).send(bytes);
+
       }
 
       throw new AppError(
         404,
         "Action inconnue."
       );
+
     }
 
+    // POST REQUESTS
+
     insist(
-      req.method==="POST",
+      req.method === "POST",
       405,
       "Méthode non autorisée."
     );
 
     insist(
-      req.headers.origin===c.origin,
+      req.headers.origin === c.origin,
       403,
       "Origine non autorisée."
     );
 
-    const body=typeof req.body==="string"
-      ?JSON.parse(req.body)
-      :req.body||{};
+    const body = typeof req.body === "string"
+      ? JSON.parse(req.body)
+      : req.body || {};
 
-    if(op==="prepare"){
+    if (op === "prepare") {
 
-      await guardNewPayment(
-        sql,
-        req,
-        c
-      );
+      await guardNewPayment(sql, req, c);
 
       return await prepare(
         sql,
@@ -1259,15 +1857,18 @@ export default async function handler(req,res){
         c,
         body
       );
+
     }
 
-    const s=await session(
+    const s = await session(
       sql,
       req,
       c.brand
     );
 
-    if(op==="checkout"){
+    // CHECKOUT
+
+    if (op === "checkout") {
 
       await guardNewPayment(
         sql,
@@ -1276,19 +1877,25 @@ export default async function handler(req,res){
         s
       );
 
-      return cleanJson(res,200,{
-        ok:true,
-        checkoutUrl:await startCheckout(
+      return cleanJson(res, 200, {
+
+        ok: true,
+
+        checkoutUrl: await startCheckout(
           sql,
           s,
           c
         )
+
       });
+
     }
 
-    if(op==="add-looks"){
+    // ADD LOOKS
 
-      const status=await addLooks(
+    if (op === "add-looks") {
+
+      const status = await addLooks(
         sql,
         s,
         c,
@@ -1296,35 +1903,46 @@ export default async function handler(req,res){
         req
       );
 
-      if(!status.accepted){
+      if (!status.accepted) {
 
-        return cleanJson(res,200,{
-          ok:true,
+        return cleanJson(res, 200, {
+          ok: true,
           ...status
         });
+
       }
 
-      const fresh=await session(
+      const fresh = await session(
         sql,
         req,
         c.brand
       );
 
-      return cleanJson(res,200,{
-        ...await viewSession(sql,fresh,req),
-        accepted:true
+      return cleanJson(res, 200, {
+
+        ...await viewSession(
+          sql,
+          fresh,
+          req
+        ),
+
+        accepted: true
+
       });
+
     }
 
-    if(op==="advance"){
+    // ADVANCE GENERATION
+
+    if (op === "advance") {
 
       await advance(
         sql,
         s,
-        String(body.jobId||"")
+        String(body.jobId || "")
       );
 
-      const fresh=await session(
+      const fresh = await session(
         sql,
         req,
         c.brand
@@ -1333,38 +1951,58 @@ export default async function handler(req,res){
       return cleanJson(
         res,
         200,
-        await viewSession(sql,fresh,req)
+        await viewSession(sql, fresh, req)
       );
+
     }
 
-    if(op==="redo"){
+    // IMPROVE RESULT
+
+    if (op === "redo") {
 
       insist(
-        s.state==="paid"&&
-        UUID.test(String(body.jobId||"")),
+        s.state === "paid" &&
+        UUID.test(String(body.jobId || "")),
         403,
         "Look indisponible."
       );
 
-      const r=await sql`
+      const r = await sql`
+
         UPDATE mylook_jobs
-        SET
-          state='waiting',
-          provider_id=NULL,
-          engine=CASE
-            WHEN engine='fashn'
-            THEN 'nano'
-            ELSE 'fashn'
-          END,
-          message='Reprise du rendu.',
-          updated_at=now()
+
+        SET state='waiting',
+
+            provider_id=NULL,
+
+            engine=CASE
+
+              WHEN engine='fashn'
+
+              THEN 'nano'
+
+              ELSE 'fashn'
+
+            END,
+
+            message='Reprise du rendu.',
+
+            generation_started_at=NULL,
+
+            claim_token=NULL,
+
+            updated_at=now()
 
         WHERE id=${body.jobId}::uuid
+
         AND session_id=${s.id}::uuid
+
         AND state='completed'
+
         AND attempts=1
 
         RETURNING id
+
       `;
 
       insist(
@@ -1376,73 +2014,93 @@ export default async function handler(req,res){
       return cleanJson(
         res,
         200,
-        await viewSession(sql,s,req)
+        await viewSession(sql, s, req)
       );
+
     }
 
-    if(op==="buy"){
+    // BUY PRODUCTS
+
+    if (op === "buy") {
 
       insist(
-        s.state==="paid",
+        s.state === "paid",
         403,
         "Terminez le paiement du pass d’abord."
       );
 
-      const jobs=await sql`
-        SELECT product
-        FROM mylook_jobs
+      const jobs = await sql`
+
+        SELECT product FROM mylook_jobs
+
         WHERE session_id=${s.id}::uuid
+
         AND result_key IS NOT NULL
+
       `;
 
-      const selection=Array.isArray(body.variantIds)
-        ?body.variantIds
-        :[];
+      const selection = Array.isArray(body.variantIds)
+        ? body.variantIds
+        : [];
 
       insist(
-        selection.every(
-          id=>jobs.some(
-            j=>j.product.id===id
-          )
+
+        selection.every(id =>
+          jobs.some(j => j.product.id === id)
         ),
+
         400,
+
         "Choisissez parmi vos résultats."
+
       );
 
-      const products=validateChoice(
+      const products = validateChoice(
         selection,
         await catalog(c)
       );
 
-      return cleanJson(res,200,{
-        ok:true,
-        checkoutUrl:await clothesCart(
+      return cleanJson(res, 200, {
+
+        ok: true,
+
+        checkoutUrl: await clothesCart(
           c,
           products
         )
+
       });
+
     }
 
-    // PROTECTION OF PAID PASSES
-    // Never delete an active or pending Essex Couture pass.
+    // PROTECT PAID PASSES FROM DELETION
 
-    if(op==="delete"){
+    if (op === "delete") {
 
       insist(
+
         c.brand !== "essex" ||
+
         ![
           "paid",
           "checkout",
           "checkout_creating"
         ].includes(s.state),
+
         409,
+
         "Your pass remains active. Contact support if you need your photos deleted."
+
       );
 
       await sql`
+
         UPDATE mylook_sessions
+
         SET state='deleted'
+
         WHERE id=${s.id}::uuid
+
       `;
 
       await eraseSession(
@@ -1459,9 +2117,10 @@ export default async function handler(req,res){
         req
       );
 
-      return cleanJson(res,200,{
-        ok:true
+      return cleanJson(res, 200, {
+        ok: true
       });
+
     }
 
     throw new AppError(
@@ -1469,15 +2128,17 @@ export default async function handler(req,res){
       "Action inconnue."
     );
 
-  }catch(e){
+  } catch (e) {
 
     return safeError(
       res,
       e,
-      x=>translate(
+      x => translate(
         x,
-        c?.language||"en"
+        c?.language || "en"
       )
     );
+
   }
+
 }
