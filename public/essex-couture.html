@@ -6,275 +6,130 @@
 <meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#ffffff">
 <title>My Look — Essex Couture</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/style.css?v=essex-modern-2">
 </head>
-
 <body class="essex-tryon">
-
 <header class="topbar">
-  <a class="wordmark" href="https://essexcouture.com" aria-label="Essex Couture">
-    ESSEX <span>COUTURE</span>
-  </a>
+  <a class="wordmark" href="https://essexcouture.com" aria-label="Essex Couture">ESSEX <span>COUTURE</span></a>
   <div class="brand-right">
+    <div class="history-slot" id="history-slot"></div>
     <a id="shop-link" href="https://essexcouture.com">Back to shop ↗</a>
   </div>
 </header>
 
 <main class="layout" id="app">
-
-  <div class="demo-notice" id="demo-notice" hidden>
-    Demo mode — these garments and results are fictional examples.
-    No photo is uploaded and no payment is taken.
-  </div>
-
+  <div class="demo-notice" id="demo-notice" hidden>Demo mode — these garments and results are fictional examples. No photo is uploaded and no payment is taken.</div>
   <div class="error-notice" id="global-notice" role="status" aria-live="polite" hidden></div>
 
   <section id="studio" class="studio">
+    <header class="tryon-intro" id="tryon-intro">
+      <h1>Wear it virtually now</h1>
+      <p>Upload a photo of yourself and see how this outfit looks on you.</p>
+    </header>
 
-    <section id="select-stage">
-
-      <div class="tryon-heading">
-        <h1>Wear it virtually now</h1>
-        <p>Upload a photo of yourself and see how this outfit looks on you.</p>
-      </div>
-
+    <div class="tryon-layout" id="tryon-layout">
+    <section id="select-stage" class="tryon-product-panel">
       <div class="colour-heading">
         <div>
           <h2 id="product-title" hidden></h2>
           <p id="colour-help" class="muted" hidden>Choose up to 3 colours.</p>
         </div>
-
-        <span id="selection-count" class="colour-count" hidden aria-live="polite">
-          <span id="count">0 / 3</span> selected
-        </span>
+        <span id="selection-count" class="colour-count" hidden aria-live="polite"><span id="count">0 / 3</span> selected</span>
       </div>
 
       <div class="colour-grid" id="products" aria-label="Available colours">
         <div class="loading-box">Loading your selected product…</div>
       </div>
-
-      <a class="secondary full" id="shop-return" href="https://essexcouture.com" hidden>
-        Return to Essex Couture
-      </a>
-
+      <a class="secondary full" id="shop-return" href="https://essexcouture.com" hidden>Return to Essex Couture</a>
     </section>
 
-    <section id="photo-stage" hidden>
-
+    <section id="photo-stage" class="tryon-photo-panel" hidden>
       <div class="upload-heading">
         <h2>Upload your photo</h2>
         <p>For best results, upload a clear, full-length photo of yourself, facing the camera in good lighting.</p>
       </div>
 
       <div class="upload-chamber">
-
         <input type="file" id="photo-file" accept="image/jpeg,image/png,image/webp" hidden>
-
         <div id="upload-placeholder" class="upload-placeholder">
-          <div class="upload-symbol" aria-hidden="true">＋</div>
-
-          <button type="button" class="secondary" id="choose-file">
-            Upload a picture
-          </button>
-
+          <div class="upload-symbol" aria-hidden="true">↑</div>
+          <button type="button" class="secondary" id="choose-file">Upload a picture</button>
           <small>JPG, PNG or WebP · Max. 15 MB</small>
         </div>
-
         <div id="photo-preview" hidden>
-
           <canvas id="preview" aria-label="Your uploaded photo"></canvas>
-
           <div class="crop-controls">
-
-            <label>
-              <input id="crop" type="checkbox">
-              Crop to isolate one person
-            </label>
-
+            <label><input id="crop" type="checkbox"> Crop to isolate one person</label>
             <div id="crop-options" hidden>
-
-              <label>
-                Zoom
-                <input type="range" id="zoom" min="1" max="3" value="1" step="0.05">
-              </label>
-
-              <label>
-                Horizontal
-                <input type="range" id="pan-x" min="-1" max="1" value="0" step="0.02">
-              </label>
-
-              <label>
-                Vertical
-                <input type="range" id="pan-y" min="-1" max="1" value="0" step="0.02">
-              </label>
-
+              <label>Zoom <input type="range" id="zoom" min="1" max="3" value="1" step="0.05"></label>
+              <label>Horizontal <input type="range" id="pan-x" min="-1" max="1" value="0" step="0.02"></label>
+              <label>Vertical <input type="range" id="pan-y" min="-1" max="1" value="0" step="0.02"></label>
             </div>
-
-            <button type="button" class="text-button" id="replace-file">
-              Change photo
-            </button>
-
+            <button type="button" class="text-button" id="replace-file">Change photo</button>
           </div>
         </div>
       </div>
 
       <div class="tryon-consent">
-
-        <label class="consent">
-          <input id="adult" type="checkbox">
-          <span>I am 18 or over and using a photo of myself.</span>
-        </label>
-
-        <label class="consent">
-          <input id="consent" type="checkbox">
-          <span>
-            I consent to my photo being processed by the necessary AI services
-            (OpenAI and Fal) for these virtual try-ons.
-            <a id="privacy-link" href="#" target="_blank" rel="noopener">Privacy</a>
-          </span>
-        </label>
-
+        <label class="consent"><input id="adult" type="checkbox"><span>I am 18 or over and using a photo of myself.</span></label>
+        <label class="consent"><input id="consent" type="checkbox"><span>I consent to my photo being processed by the necessary AI services (OpenAI and Fal) for these virtual try-ons. <a id="privacy-link" href="#" target="_blank" rel="noopener">Privacy</a></span></label>
         <details class="photo-details">
-
           <summary>Photo guidelines and privacy</summary>
-
-          <p>
-            Only one adult should be visible. Keep your face and body clear,
-            and avoid objects or clothing that obscure your body.
-            Crop your image first if other people are visible.
-          </p>
-
-          <p>
-            In live mode, fitting-room images are stored privately and
-            automatically deleted after expiry (24 hours, hourly cleanup).
-            AI providers have their own retention policies.
-            Results are visual previews, not a guarantee of size or fit.
-          </p>
-
+          <p>Only one adult should be visible. Keep your face and body clear, and avoid objects or clothing that obscure your body. Crop your image first if other people are visible.</p>
+          <p>In live mode, fitting-room images are stored privately and automatically deleted after expiry (24 hours, hourly cleanup). AI providers have their own retention policies. Results are visual previews, not a guarantee of size or fit.</p>
         </details>
-
       </div>
 
       <div class="tryon-price">
-
-        <div>
-          <strong>£1.99</strong>
-          <span>Up to 3 virtual try-ons</span>
-        </div>
-
-        <span id="selected-details" class="fine" aria-live="polite">
-          Select at least one colour
-        </span>
-
+        <div><strong>£1.99</strong><span>Up to 3 virtual try-ons</span></div>
+        <span id="selected-details" class="fine" aria-live="polite">Select at least one colour</span>
       </div>
-
       <p id="photo-msg" role="status" aria-live="polite" hidden></p>
-
-      <button type="button" class="primary full tryon-submit" id="verify-photo" disabled>
-        Try it on — £1.99
-      </button>
-
-      <p class="fine center payment-note">
-        Your photo is checked before payment. No subscription.
-      </p>
-
+      <button type="button" class="primary full tryon-submit" id="verify-photo" disabled>Try it on — £1.99</button>
+      <p class="fine center payment-note">Your photo is checked before payment. No subscription.</p>
     </section>
+    </div>
 
     <section id="checkout-stage" hidden>
-
       <div class="checkout-card">
-
         <h2>Complete your payment</h2>
-
         <p id="checkout-message" role="status" aria-live="polite"></p>
-
         <div id="checkout-looks" class="mini-looks"></div>
-
-        <div class="price-line">
-          <span>
-            <span id="checkout-quantity"></span> virtual try-on(s)
-          </span>
-          <strong>£1.99</strong>
-        </div>
-
-        <button type="button" class="primary full" id="pay">
-          Open Shopify checkout ↗
-        </button>
-
-        <a class="primary full" id="payment-url" href="#" target="_blank" rel="noopener" hidden>
-          Pay in Shopify ↗
-        </a>
-
-        <button type="button" class="secondary full" id="check-payment" hidden>
-          Check my payment
-        </button>
-
-        <p class="fine">
-          Keep this page open. Try-ons begin after Shopify confirms payment.
-          In demo mode, no payment is requested.
-        </p>
-
-        <button type="button" class="text-button" id="reset-checkout">
-          Delete my session
-        </button>
-
+        <div class="price-line"><span><span id="checkout-quantity"></span> virtual try-on(s)</span><strong>£1.99</strong></div>
+        <button type="button" class="primary full" id="pay">Open Shopify checkout ↗</button>
+        <a class="primary full" id="payment-url" href="#" target="_blank" rel="noopener" hidden>Pay in Shopify ↗</a>
+        <button type="button" class="secondary full" id="check-payment" hidden>Check my payment</button>
+        <p class="fine">Keep this page open. Try-ons begin after Shopify confirms payment. In demo mode, no payment is requested.</p>
+        <button type="button" class="text-button" id="reset-checkout">Delete my session</button>
       </div>
-
     </section>
 
     <section id="results-stage" hidden>
-
       <div class="section-head">
-        <div>
-          <h2>Your virtual try-ons</h2>
-          <p class="muted">Compare your looks and shop your favourites.</p>
-        </div>
+        <div><h2>Your virtual try-ons</h2><p class="muted">Compare your looks and shop your favourites.</p></div>
       </div>
-
       <p class="fine" id="results-notice" role="status" aria-live="polite"></p>
-
       <div class="result-grid" id="results"></div>
-
       <div class="bottom-action">
-
-        <div>
-          <strong id="basket-summary">Your shopping selection</strong>
-          <span>Choose the pieces you love.</span>
-        </div>
-
-        <button type="button" id="buy" class="primary" disabled>
-          View my basket ↗
-        </button>
-
+        <div><strong id="basket-summary">Your shopping selection</strong><span>Choose the pieces you love.</span></div>
+        <button type="button" id="buy" class="primary" disabled>View my basket ↗</button>
       </div>
-
       <div class="session-actions">
-
-        <button type="button" class="text-button" id="refresh-results">
-          Refresh results
-        </button>
-
-        <button type="button" class="text-button danger" id="reset-results">
-          Delete my photos and start again
-        </button>
-
+        <button type="button" class="text-button" id="refresh-results">Refresh results</button>
+        <button type="button" class="text-button danger" id="reset-results">Delete my photos and start again</button>
       </div>
-
     </section>
-
   </section>
-
 </main>
 
 <footer>
   <span>Essex Couture</span>
   <p>My Look · Virtual try-on</p>
-  <a href="https://essexcouture.com/pages/contact" id="support-link">
-    Need help?
-  </a>
+  <a href="https://essexcouture.com/pages/contact" id="support-link">Need help?</a>
 </footer>
-
-<script src="/app.js" type="module"></script>
-
+<script src="/app.js?v=essex-modern-2" type="module"></script>
 </body>
 </html>
+
+
+
