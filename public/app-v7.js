@@ -3168,3 +3168,53 @@ resultShare = function(job,scope=room){
 
  return details;
 };
+
+;(function(){
+ if(!compact)return;
+
+ const key='mylook_checkout_return_v1';
+
+ if(new URLSearchParams(location.search).get('view')==='payment-return'){
+  const fallback=new URL(location.pathname,location.origin);
+  fallback.searchParams.set('view','all-library');
+
+  let target=fallback;
+
+  try{
+   const saved=JSON.parse(localStorage.getItem(key)||'null');
+
+   if(saved&&Date.parse(saved.expiresAt)>Date.now()){
+    const url=new URL(saved.url,location.origin);
+
+    if(url.origin===location.origin&&
+       url.pathname===location.pathname&&
+       url.searchParams.get('view')==='library'){
+     target=url;
+    }
+   }
+  }catch{}
+
+  location.replace(target.href);
+  return;
+ }
+
+ const originalShowCheckout=showCheckout;
+
+ showCheckout=function(...args){
+  const result=originalShowCheckout.apply(this,args);
+
+  if(mode==='live'&&session?.state==='checkout'&&session.checkoutUrl){
+   try{
+    const url=passPage({room,session},true);
+
+    localStorage.setItem(key,JSON.stringify({
+     url,
+     expiresAt:session.expiresAt
+    }));
+   }catch{}
+  }
+
+  return result;
+ };
+})();
+
