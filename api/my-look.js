@@ -1376,11 +1376,15 @@ export default async function handler(req, res) {
       "Méthode non autorisée."
     );
 
+    
     insist(
-      req.headers.origin === c.origin,
+      req.headers.origin === c.origin ||
+      (c.brand === "essex" &&
+       req.headers.origin === "https://mylook.essexcouture.com"),
       403,
       "Origine non autorisée."
     );
+
 
     const body = typeof req.body === "string"
       ? JSON.parse(req.body)
