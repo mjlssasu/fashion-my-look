@@ -3,6 +3,12 @@ import { cleanJson, safeError, insist, ipBucket } from "../lib/core.js";
 import { testAccess } from "../lib/test-access.js";
 
 import {
+  verifiedPaidOrderIds,
+  linkLegacyOrders,
+  legacyCreditPreview
+} from "../lib/customer-orders.js";
+
+import {
   accountConfig,
   getCustomerAccount,
   revokeCustomerAccount,
@@ -28,6 +34,7 @@ function redirect(res, href) {
 }
 
 export async function accountStatus(sql, req, brand) {
+
   const customer = await getCustomerAccount(
     sql, req, brand
   );
@@ -54,10 +61,16 @@ export async function accountStatus(sql, req, brand) {
     : 0;
 
   insist(
-    Number.isSafeInteger(creditsRemaining)
-    && creditsRemaining >= 0,
+    Number.isSafeInteger(creditsRemaining) &&
+    creditsRemaining >= 0,
     503,
     "Your credit balance is temporarily unavailable."
+  );
+
+  const previous = await legacyCreditPreview(
+    sql,
+    brand,
+    customer.customerId
   );
 
   return {
@@ -66,7 +79,8 @@ export async function accountStatus(sql, req, brand) {
     signedIn: true,
     creditsRemaining,
     walletConnected: true,
-    creditSystemReady: false
+    creditSystemReady: false,
+    ...previous
   };
 }
 
@@ -184,6 +198,29 @@ export default async function handler(req, res) {
             access
           );
 
+        if (state.test_mode && brand === "essex") {
+
+          const verified = await verifiedPaidOrderIds(
+            c,
+            endpoints,
+            access,
+            customerId
+          );
+
+          insist(
+            verified.complete,
+            502,
+            "Shopify order verification is incomplete."
+          );
+
+          await linkLegacyOrders(
+            sql,
+            brand,
+            customerId,
+            verified.orderIds
+          );
+        }
+
         await issueCustomerAccount(
           sql,
           req,
@@ -205,6 +242,7 @@ export default async function handler(req, res) {
       }
 
       if (state.test_mode) {
+
         return redirect(
           res,
           c.origin +
