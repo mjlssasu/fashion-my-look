@@ -44,7 +44,7 @@ async function prepare(sql,req,res,c,body) {
 
   const selected=validateChoice(
     body.variantIds,
-    await catalog(c)
+    await catalog(c,{variantIds:body.variantIds})
   );
 
   const bytes=await decodePhoto(body.photo);
@@ -348,7 +348,7 @@ async function addLooks(sql,s,c,body,req){
     WHERE session_id=${s.id}::uuid ORDER BY sort_order
   `;
   if(actionId&&existing.some(j=>j.id===actionId))return {accepted:true};
-  const chosen=validateChoice(body.variantIds,await catalog(c));
+  const chosen=validateChoice(body.variantIds,await catalog(c,{variantIds:body.variantIds}));
   const used=new Set(existing.map(j=>j.product.lookKey));
   const fresh=actionId?chosen:chosen.filter(p=>!used.has(p.lookKey));
   if(!fresh.length)return {accepted:true};
@@ -883,7 +883,10 @@ export default async function handler(req,res){
 
       return cleanJson(res,200,{
         ok:true,
-        products:await catalog(c,{includeSoldOut:c.brand==="essex"})
+        products:await catalog(c,{
+          includeSoldOut:c.brand==="essex",
+          variantIds:req.query?.variant===undefined?[]:[].concat(req.query.variant)
+        })
       });
 
     }
@@ -1151,7 +1154,7 @@ export default async function handler(req,res){
 
       const products=validateChoice(
         selection,
-        await catalog(c)
+        await catalog(c,{variantIds:selection})
       );
 
       return cleanJson(res,200,{
@@ -1219,4 +1222,3 @@ export default async function handler(req,res){
   }
 
 }
-
